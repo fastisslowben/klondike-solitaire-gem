@@ -1,30 +1,39 @@
 /**
- * Observable Monetization Gate Simulator & Ad Policy State Machine.
- * Implements Spec Section 7.1 & 7.2 verbatim:
- *  - Newbie Dual-AND Protection:
- *      Interstitial & App Open: totalWins >= 3 AND totalPlaySeconds >= 600s (10 min)
- *      Banner (50dp slot):      totalWins >= 1 AND totalPlaySeconds >= 300s (5 min)
- *  - Shared 60s Monotonic Cooldown across Interstitial, App Open, and Rewarded Video
- *  - Victory Gate 1 -> Gate 2 Funnel (never back-to-back ads)
- *  - Remove Ads ($6.99) removes Banner + Interstitial/App Open, PRESERVES ALL Rewarded Videos
- *  - Non-RemoveAds IAP (Coins/Jokers) NEVER removes passive ads
+ * 100% IAA Pure Ad State Machine & 7-Dimension Anti-Force-Kill Telemetry Controller.
+ * Strictly aligned with bot-2 Design Spec Section 2.4, 7.2 & 8.2:
+ *  - ZERO IAP, ZERO Coin Store, ZERO Remove-Ads Paywall, ZERO Subscriptions
+ *  - Delayed Prefetch State Machine: Banner 10s delay, Interstitial 120s delay
+ *  - Dual-Tier Banner Isolation: Small 70px / Large 140px / 0px when unprefetched or hidden
+ *  - Interstitial Cooldown 4-Tuple: [newbieGraceGames, transitionGames, transitionCooldownSec, steadyCooldownSec]
+ *  - 7-Dimension Persistent Counters including Anti-Force-Kill lifecycle sentinels:
+ *      (newGames, wins, losses, replays, rewardedShown, forceKillAfterWin, forceKillDuringAd)
  */
 window.SolitaireApp = window.SolitaireApp || {};
 
 (function () {
-  const CFG = window.SolitaireApp.CONFIG.MONETIZATION;
+  const CFG = window.SolitaireApp.CONFIG.IAA;
 
-  class MonetizationController {
+  class IaaAdController {
     constructor(storage) {
       this.storage = storage;
-      this.monoOffsetMs = 0;         // Allows simulating background elapsed time deterministically
-      this.cooldownUntilMonoMs = 0;  // In-memory only (Cold Start resets to 0 per Spec 7.1.1!)
+      this.sessionStartMonoMs = performance.now();
+      this.monoOffsetMs = 0; // Supports deterministic fast-forward simulation for prefetch/cooldown QA
+      this.cooldownUntilMonoMs = 0;
+      this.bannerVisiblePrefetched = false;
+      this.interstitialPrefetched = false;
       this.decisionLog = [];
       this.listeners = [];
+
+      // On cold boot, inspect persistent force-kill sentinels from previous session!
+      this.checkPreviousSessionForceKills();
     }
 
     nowMonoMs() {
       return performance.now() + this.monoOffsetMs;
+    }
+
+    getSessionElapsedSec() {
+      return Math.max(0, (this.nowMonoMs() - this.sessionStartMonoMs) / 1000);
     }
 
     onChange(fn) {
@@ -32,185 +41,243 @@ window.SolitaireApp = window.SolitaireApp || {};
     }
 
     _emit() {
-      this.listeners.forEach((fn) => fn(this.getSnapshot()));
+      const snap = this.getSnapshot();
+      this.listeners.forEach((fn) => fn(snap));
     }
 
-    _log(type, placement, allowed, reason) {
+    _log(category, placement, allowed, reason) {
       const entry = {
         time: new Date().toLocaleTimeString(),
-        type,
+        category,
         placement,
         allowed,
         reason,
       };
       this.decisionLog.unshift(entry);
-      if (this.decisionLog.length > 25) this.decisionLog.pop();
+      if (this.decisionLog.length > 30) this.decisionLog.pop();
       this._emit();
       return entry;
     }
 
-    _checkDailyDateRollover() {
-      const today = new Date().toISOString().slice(0, 10);
-      const m = this.storage.state.monetization;
-      if (m.dailyCapDate !== today) {
-        m.dailyCapDate = today;
-        m.dailyInterstitialCount = 0;
+    // ==================== ANTI-FORCE-KILL LIFECYCLE SENTINELS ====================
+    checkPreviousSessionForceKills() {
+      const iaa = this.storage.state.iaa;
+      let detected = false;
+      if (iaa.pendingWinAd) {
+        iaa.counters7D.forceKillAfterWin += 1;
+        iaa.pendingWinAd = false;
+        detected = true;
+        this._log('anti_kill', 'forceKillAfterWin', false, '检测到上次【赢后强杀规避广告】，计数 +1');
+      }
+      if (iaa.pendingAdPlaying) {
+        iaa.counters7D.forceKillDuringAd += 1;
+        iaa.pendingAdPlaying = false;
+        detected = true;
+        this._log('anti_kill', 'forceKillDuringAd', false, '检测到上次【广告期强杀】，计数 +1');
+      }
+      if (detected) {
         this.storage.save();
+      }
+      return detected;
+    }
+
+    markPendingWinAd(pending) {
+      this.storage.state.iaa.pendingWinAd = !!pending;
+      this.storage.save();
+      this._emit();
+    }
+
+    markPendingAdPlaying(pending) {
+      this.storage.state.iaa.pendingAdPlaying = !!pending;
+      this.storage.save();
+      this._emit();
+    }
+
+    recordBehavior(metric) {
+      const c = this.storage.state.iaa.counters7D;
+      if (metric in c) {
+        c[metric] += 1;
+        this.storage.save();
+        this._emit();
       }
     }
 
+    // ==================== DELAYED PREFETCH STATE MACHINE (10s / 120s) ====================
+    tickPrefetch() {
+      const elapsed = this.getSessionElapsedSec();
+      let changed = false;
+      if (!this.bannerVisiblePrefetched && elapsed >= CFG.BANNER_PREFETCH_DELAY_SEC) {
+        this.bannerVisiblePrefetched = true;
+        changed = true;
+        this._log('prefetch', 'banner_10s', true, '冷启满 10s：Banner 延迟预取完成，激活物理隔离槽');
+      }
+      if (!this.interstitialPrefetched && elapsed >= CFG.INTERSTITIAL_PREFETCH_DELAY_SEC) {
+        this.interstitialPrefetched = true;
+        changed = true;
+        this._log('prefetch', 'interstitial_120s', true, '冷启满 120s：局间插屏延迟预取就绪');
+      }
+      if (changed) this._emit();
+    }
+
+    getBannerPrefetchRemainingSec() {
+      if (this.bannerVisiblePrefetched) return 0;
+      return Math.max(0, Math.ceil(CFG.BANNER_PREFETCH_DELAY_SEC - this.getSessionElapsedSec()));
+    }
+
+    getInterstitialPrefetchRemainingSec() {
+      if (this.interstitialPrefetched) return 0;
+      return Math.max(0, Math.ceil(CFG.INTERSTITIAL_PREFETCH_DELAY_SEC - this.getSessionElapsedSec()));
+    }
+
+    /**
+     * Dual-Tier Banner Isolation Evaluator (Spec 2.4):
+     *  - Unprefetched (< 10s) or manually hidden => 0 px
+     *  - Small Banner (screen < 5.5" / phone portrait) => 70 px design baseline
+     *  - Large Banner (screen >= 5.5" / tablet / wide viewport) => 140 px design baseline
+     */
+    evaluateBanner(viewportWidth = window.innerWidth) {
+      this.tickPrefetch();
+      const override = this.storage.state.settings.bannerTierOverride || 'auto';
+      if (override === 'none' || !this.bannerVisiblePrefetched) {
+        return {
+          tier: 'none',
+          designPx: 0,
+          visible: false,
+          reason: override === 'none'
+            ? '已手动切换为无广告态 (0px)，释放全屏牌桌'
+            : `冷启 10s 延迟预取中 (剩余 ${this.getBannerPrefetchRemainingSec()}s)，当前 0px 防首屏跳动`,
+        };
+      }
+      const isLarge = override === 'large' || (override === 'auto' && viewportWidth >= 700);
+      return {
+        tier: isLarge ? 'large' : 'small',
+        designPx: isLarge ? CFG.BANNER_LARGE_DESIGN_PX : CFG.BANNER_SMALL_DESIGN_PX,
+        visible: true,
+        reason: isLarge
+          ? '大屏/平板档大号 Banner 隔离槽 (140px 基准)'
+          : '手机竖屏小号 Banner 隔离槽 (70px 基准)',
+      };
+    }
+
+    // ==================== COOLDOWN 4-TUPLE INTERSTITIAL GATE ====================
     getCooldownRemainingSec() {
       const rem = (this.cooldownUntilMonoMs - this.nowMonoMs()) / 1000;
       return rem > 0 ? Math.ceil(rem) : 0;
     }
 
-    refreshCooldown(sourceLabel) {
-      this.cooldownUntilMonoMs = this.nowMonoMs() + CFG.COOLDOWN_SEC * 1000;
-      this._log('cooldown', sourceLabel, true, `刷新 60s 全屏共享冷却锁`);
-    }
-
-    isBannerUnlocked() {
-      const s = this.storage.state;
-      if (s.monetization.removeAds) return false;
-      return s.totalWins >= CFG.BANNER_MIN_WINS && s.totalPlaySeconds >= CFG.BANNER_MIN_PLAY_SEC;
-    }
-
-    isInterstitialUnlocked() {
-      const s = this.storage.state;
-      return s.totalWins >= CFG.INTERSTITIAL_MIN_WINS && s.totalPlaySeconds >= CFG.INTERSTITIAL_MIN_PLAY_SEC;
-    }
-
-    evaluateBanner() {
-      const s = this.storage.state;
-      if (s.monetization.removeAds) {
-        return { visible: false, reason: '已购去广告 (Remove Ads)，50dp Banner 已物理收起' };
+    getCurrentPhaseAndCooldown() {
+      const tuple = this.storage.state.iaa.cooldownTuple;
+      const games = this.storage.state.iaa.counters7D.newGames;
+      if (games < tuple.newbieGraceGames) {
+        return { phase: 'newbie_grace', label: '新手免广告期', cooldownSec: 0, allowInterstitial: false };
       }
-      const wOk = s.totalWins >= CFG.BANNER_MIN_WINS;
-      const tOk = s.totalPlaySeconds >= CFG.BANNER_MIN_PLAY_SEC;
-      if (!wOk || !tOk) {
+      if (games < tuple.newbieGraceGames + tuple.transitionGames) {
+        return { phase: 'transition', label: '过渡期', cooldownSec: tuple.transitionCooldownSec, allowInterstitial: true };
+      }
+      return { phase: 'steady', label: '稳态期', cooldownSec: tuple.steadyCooldownSec, allowInterstitial: true };
+    }
+
+    evaluateInterstitial(placement) {
+      this.tickPrefetch();
+      const phaseInfo = this.getCurrentPhaseAndCooldown();
+      if (!this.interstitialPrefetched) {
         return {
-          visible: false,
-          reason: `新手保护中 (需 ≥${CFG.BANNER_MIN_WINS}胜 AND ≥${CFG.BANNER_MIN_PLAY_SEC}s，当前 ${s.totalWins}胜 / ${Math.floor(s.totalPlaySeconds)}s)`,
+          allowed: false,
+          phaseInfo,
+          reason: `插屏 120s 延迟预取尚未完成 (剩余 ${this.getInterstitialPrefetchRemainingSec()}s)`,
         };
       }
-      return { visible: true, reason: '满足双锁，50dp 底部 Banner 隔离槽激活' };
-    }
-
-    tryInterstitial(placement) {
-      this._checkDailyDateRollover();
-      const s = this.storage.state;
-      if (s.monetization.removeAds) {
-        return this._log('interstitial', placement, false, '去广告权益生效：已跳过强制插屏');
-      }
-      if (!this.isInterstitialUnlocked()) {
-        return this._log(
-          'interstitial',
-          placement,
-          false,
-          `新手双锁拦截：需 ≥${CFG.INTERSTITIAL_MIN_WINS}胜 AND ≥${CFG.INTERSTITIAL_MIN_PLAY_SEC}s (当前 ${s.totalWins}胜 / ${Math.floor(s.totalPlaySeconds)}s)`
-        );
+      if (!phaseInfo.allowInterstitial) {
+        const tuple = this.storage.state.iaa.cooldownTuple;
+        const games = this.storage.state.iaa.counters7D.newGames;
+        return {
+          allowed: false,
+          phaseInfo,
+          reason: `新手免广告期拦截 (${games}/${tuple.newbieGraceGames} 局)`,
+        };
       }
       const cd = this.getCooldownRemainingSec();
       if (cd > 0) {
-        return this._log('interstitial', placement, false, `60s 共享冷却拦截 (剩余 ${cd}s)`);
+        return {
+          allowed: false,
+          phaseInfo,
+          reason: `${phaseInfo.label}冷却拦截 (剩余 ${cd}s / 规则 ${phaseInfo.cooldownSec}s)`,
+        };
       }
-      s.monetization.dailyInterstitialCount += 1;
-      this.storage.save();
-      this.cooldownUntilMonoMs = this.nowMonoMs() + CFG.COOLDOWN_SEC * 1000;
-      return this._log('interstitial', placement, true, `播放插屏 [${placement}] 并开启 60s 冷却锁`);
-    }
-
-    // Victory Funnel Gate 1 (Pre-settlement) & Gate 2 (Post-settlement exit fallback)
-    triggerVictoryGate1() {
-      return this.tryInterstitial('game_win');
-    }
-
-    triggerVictoryGate2(placement = 'game_nextdeal') {
-      return this.tryInterstitial(placement);
-    }
-
-    // Rewarded Video: ZERO newbie lock, ALWAYS preserved even after Remove Ads!
-    canShowRewarded(placement) {
       return {
-        available: true,
-        placement,
-        reason: this.storage.state.monetization.removeAds
-          ? '去广告状态下完整保留主动激励视频权益'
-          : '零新手保护锁，可随时主动观看',
+        allowed: true,
+        phaseInfo,
+        reason: `${phaseInfo.label}校验通过，可展示插屏 [${placement}]`,
       };
     }
 
+    tryInterstitial(placement) {
+      const evalRes = this.evaluateInterstitial(placement);
+      if (!evalRes.allowed) {
+        return this._log('interstitial', placement, false, evalRes.reason);
+      }
+      this.cooldownUntilMonoMs = this.nowMonoMs() + evalRes.phaseInfo.cooldownSec * 1000;
+      return this._log('interstitial', placement, true, `展示局间插屏 [${placement}] 并启动 ${evalRes.phaseInfo.cooldownSec}s 冷却`);
+    }
+
     completeRewardedVideo(placement) {
-      // Closing Rewarded Video refreshes the 60s shared cooldown (prevents back-to-back interstitial!)
-      this.cooldownUntilMonoMs = this.nowMonoMs() + CFG.COOLDOWN_SEC * 1000;
-      return this._log('rewarded', placement, true, `激励视频 [${placement}] 完播发奖，并重置 60s 免插屏保护`);
+      this.recordBehavior('rewardedShown');
+      this.markPendingAdPlaying(false);
+      // Watching RV also refreshes steady cooldown to respect player rhythm
+      const steady = this.storage.state.iaa.cooldownTuple.steadyCooldownSec || 60;
+      this.cooldownUntilMonoMs = this.nowMonoMs() + steady * 1000;
+      return this._log('rewarded', placement, true, `激励视频 [${placement}] 完播发奖，并给予 ${steady}s 免插屏缓冲`);
     }
 
-    // --- Simulator Controls for Testing & QA Verification ---
-    setRemoveAds(enabled) {
-      this.storage.state.monetization.removeAds = !!enabled;
-      this.storage.save();
-      this._log(
-        'entitlement',
-        'remove_ads',
-        true,
-        enabled
-          ? '已开启永久去广告：隐藏 50dp Banner 与插屏，完整保留激励视频'
-          : '已恢复标准广告态 (仅模拟器调试)'
-      );
-    }
-
-    simulateCoinIap() {
-      this.storage.state.monetization.hasPaidOtherIap = true;
-      this.storage.state.coins += 200;
-      this.storage.save();
-      this._log('iap', 'coins_200', true, '购买 200 金币 (历史付费标记=true，绝不免除被动广告)');
-    }
-
-    simulateAddProgress(addWins, addSec) {
-      this.storage.state.totalWins += addWins;
-      this.storage.state.totalPlaySeconds += addSec;
-      this.storage.save();
-      this._log('sim', 'progress', true, `模拟增加 +${addWins}胜 / +${addSec}s 游玩时长`);
-    }
-
-    simulateBackgroundElapsed(sec = 65) {
-      // Spec 7.1.1 Boundary 1: Background time counts toward 60s monotonic cooldown
+    // ==================== SIMULATOR / QA CONTROLS ====================
+    fastForwardSeconds(sec) {
       this.monoOffsetMs += sec * 1000;
-      const appOpen = this.tryInterstitial('app_open_resume');
-      return this._log('boundary', 'background_60s', true, `模拟切后台 ${sec}s 计入冷却 -> 热启开屏判定: ${appOpen.allowed ? '触发' : '拦截'}`);
+      this.tickPrefetch();
+      return this._log('sim', 'fast_forward', true, `单调时钟快进 +${sec}s (已运行 ${Math.floor(this.getSessionElapsedSec())}s)`);
     }
 
-    simulateColdStart() {
-      // Spec 7.1.1 Boundary 2: Cold start clears in-memory cooldown to 0
-      this.cooldownUntilMonoMs = 0;
-      return this._log('boundary', 'cold_start', true, '模拟冷启动：内存 60s 冷却归 0');
-    }
-
-    simulateMidnightRollover() {
-      // Spec 7.1.1 Boundary 3: Midnight resets daily cap, DOES NOT reset 60s monotonic cooldown
-      this.storage.state.monetization.dailyInterstitialCount = 0;
+    updateCooldownTuple(partial) {
+      Object.assign(this.storage.state.iaa.cooldownTuple, partial);
       this.storage.save();
-      const cd = this.getCooldownRemainingSec();
-      return this._log('boundary', 'midnight_00', true, `模拟跨午夜 00:00：日计数归 0，60s 冷却连续保留 (剩余 ${cd}s)`);
+      this._log('config', 'cooldown_4tuple', true, `更新冷却 4 元组: ${JSON.stringify(this.storage.state.iaa.cooldownTuple)}`);
+    }
+
+    simulateForceKillReload(kind) {
+      // Simulates process kill while pending sentinel is persisted on disk, then re-runs cold boot check
+      if (kind === 'after_win') {
+        this.markPendingWinAd(true);
+      } else {
+        this.markPendingAdPlaying(true);
+      }
+      this.checkPreviousSessionForceKills();
+      this._emit();
     }
 
     getSnapshot() {
-      const s = this.storage.state;
+      this.tickPrefetch();
+      const iaa = this.storage.state.iaa;
+      const phaseInfo = this.getCurrentPhaseAndCooldown();
       return {
-        totalWins: s.totalWins,
-        totalPlaySeconds: Math.floor(s.totalPlaySeconds),
-        interstitialUnlocked: this.isInterstitialUnlocked(),
+        model: '100% IAA Pure Ad (Zero IAP)',
+        hasIap: false,
+        sessionElapsedSec: Math.floor(this.getSessionElapsedSec()),
+        bannerPrefetched: this.bannerVisiblePrefetched,
+        bannerPrefetchRemSec: this.getBannerPrefetchRemainingSec(),
+        interstitialPrefetched: this.interstitialPrefetched,
+        interstitialPrefetchRemSec: this.getInterstitialPrefetchRemainingSec(),
         bannerState: this.evaluateBanner(),
+        cooldownTuple: { ...iaa.cooldownTuple },
+        phaseInfo,
         cooldownRemainingSec: this.getCooldownRemainingSec(),
-        removeAds: s.monetization.removeAds,
-        hasPaidOtherIap: s.monetization.hasPaidOtherIap,
-        dailyInterstitialCount: s.monetization.dailyInterstitialCount,
+        counters7D: { ...iaa.counters7D },
+        pendingWinAd: iaa.pendingWinAd,
+        pendingAdPlaying: iaa.pendingAdPlaying,
+        interstitialPlacements: CFG.INTERSTITIAL_PLACEMENTS,
         rewardedPlacements: CFG.REWARDED_PLACEMENTS,
         log: this.decisionLog,
       };
     }
   }
 
-  window.SolitaireApp.monetization = new MonetizationController(window.SolitaireApp.storage);
+  window.SolitaireApp.monetization = new IaaAdController(window.SolitaireApp.storage);
 })();

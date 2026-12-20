@@ -1,269 +1,270 @@
 /**
- * Zero-BGM 27-Track Polyphonic Web Audio Synthesizer & 80ms Haptics Throttler.
- * Strictly follows klondike_solitaire_ingame_vfx_feedback_spec.md:
- *  - ZERO background music (0 BGM)
- *  - True multi-track concurrency (finish1..finish13 never truncate prior tails)
- *  - 80 ms hardware haptics anti-fatigue throttle with observable telemetry
+ * Zero-BGM 3-Channel Polyphonic Web Audio Synthesizer & 9-Level Haptics Engine.
+ * Strictly aligned with bot-2 VFX & Multi-Sensory Feedback Spec:
+ *  - ZERO background music (0 BGM) & ZERO global screen shake
+ *  - 3 logical audio channels: Primary SFX, Aux SFX (non-truncating), Deal Loop SFX
+ *  - 8-Step Ascending Foundation Harmony (foundation_streak_1..8, fixed pitch 1.0, never dynamic pitch-bent!)
+ *  - 5 micro-shuffle slices & card_flip with random micro-pitch [0.65, 1.60]
+ *  - Optional 9-Level Haptics System across 18 trigger events (including waterfall floor bounce!)
  */
 window.SolitaireApp = window.SolitaireApp || {};
 
 (function () {
-  const FINISH_FREQS = [
-    523.25, // finish1: C5
-    587.33, // finish2: D5
-    659.25, // finish3: E5
-    698.46, // finish4: F5
-    783.99, // finish5: G5
-    880.00, // finish6: A5
-    987.77, // finish7: B5
-    1046.50, // finish8: C6
-    1174.66, // finish9: D6
-    1318.51, // finish10: E6
-    1396.91, // finish11: F6
-    1567.98, // finish12: G6
-    1760.00, // finish13: A6
+  // 8-Step Pre-Composed Ascending Musical Chords (distinct rich triads/intervals, fixed pitch=1.0)
+  const FOUNDATION_HARMONIES = [
+    [523.25, 659.25],           // Step 1: C5 + E5
+    [587.33, 739.99],           // Step 2: D5 + F#5
+    [659.25, 783.99],           // Step 3: E5 + G5
+    [698.46, 880.00],           // Step 4: F5 + A5
+    [783.99, 987.77],           // Step 5: G5 + B5
+    [880.00, 1046.50],          // Step 6: A5 + C6
+    [987.77, 1174.66],          // Step 7: B5 + D6
+    [1046.50, 1318.51, 1567.98],// Step 8: C6 Major Radiant Triad!
   ];
+
+  const HAPTIC_LEVELS = {
+    Selection:    { pattern: 8,                  desc: '微选轻触' },
+    ImpactLight:  { pattern: 15,                 desc: '轻触脉冲' },
+    ImpactMedium: { pattern: 24,                 desc: '中触脉冲' },
+    ImpactHeavy:  { pattern: 38,                 desc: '重触冲击' },
+    Success:      { pattern: [18, 26, 30],       desc: '成功双振' },
+    Warning:      { pattern: [22, 30, 22],       desc: '警示脉冲' },
+    Failure:      { pattern: [30, 22, 30, 22],   desc: '失败提示' },
+    Long:         { pattern: 100,                desc: '100ms 发牌长振' },
+    Custom:       { pattern: [12, 18, 28, 18],   desc: '自定义波形' },
+  };
 
   class SoundEngine {
     constructor() {
       this.ctx = null;
-      this.master = null;
+      this.channels = { primary: null, aux: null, dealLoop: null };
       this.enabled = true;
-      this.hasBgm = false; // Hard invariant: ZERO BGM
-      this.activeVoices = 0;
+      this.hasBgm = false; // Hard invariant: 0 BGM
       this.playLog = [];
+      this.lastShufflePitch = 1.0;
       this._noiseBuf = null;
     }
 
     init() {
       if (this.ctx) {
-        if (this.ctx.state === 'suspended') {
-          this.ctx.resume().catch(() => {});
-        }
+        if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
         return this.ctx;
       }
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
       try {
         this.ctx = new AudioCtx();
-        this.master = this.ctx.createGain();
-        this.master.gain.value = 0.72;
         const comp = this.ctx.createDynamicsCompressor();
-        comp.threshold.value = -14;
-        comp.knee.value = 18;
-        comp.ratio.value = 6;
-        comp.attack.value = 0.004;
-        comp.release.value = 0.16;
-        this.master.connect(comp);
+        comp.threshold.value = -12;
+        comp.ratio.value = 5;
         comp.connect(this.ctx.destination);
-        this._noiseBuf = this._createNoiseBuffer(0.6);
+
+        this.channels.primary = this.ctx.createGain();
+        this.channels.primary.gain.value = 0.72;
+        this.channels.primary.connect(comp);
+
+        this.channels.aux = this.ctx.createGain();
+        this.channels.aux.gain.value = 0.78;
+        this.channels.aux.connect(comp);
+
+        this.channels.dealLoop = this.ctx.createGain();
+        this.channels.dealLoop.gain.value = 0.65;
+        this.channels.dealLoop.connect(comp);
+
+        const len = Math.floor(this.ctx.sampleRate * 0.5);
+        this._noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = this._noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       } catch (_) {
         this.ctx = null;
       }
       return this.ctx;
     }
 
-    _createNoiseBuffer(seconds) {
-      if (!this.ctx) return null;
-      const len = Math.floor(this.ctx.sampleRate * seconds);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
-      return buf;
+    setEnabled(v) {
+      this.enabled = !!v;
     }
 
-    setEnabled(val) {
-      this.enabled = !!val;
+    _record(name, channel, pitch = 1.0) {
+      this.playLog.push({ name, channel, pitch: Number(pitch.toFixed(2)), ts: performance.now() });
+      if (this.playLog.length > 100) this.playLog.shift();
     }
 
-    _record(name) {
-      this.playLog.push({ name, ts: performance.now() });
-      if (this.playLog.length > 80) this.playLog.shift();
+    _randMicroPitch() {
+      // Spec VFX 9.2: random micro-pitch in [0.65, 1.60] around 1.0
+      return 0.65 + Math.random() * (1.60 - 0.65);
     }
 
-    _trackVoice(durSec) {
-      this.activeVoices++;
-      setTimeout(() => {
-        this.activeVoices = Math.max(0, this.activeVoices - 1);
-      }, Math.ceil(durSec * 1000));
-    }
-
-    _playTone(freq, startOffset, dur, type, vol, freqEnd) {
-      if (!this.ctx || !this.master) return;
-      const t = this.ctx.currentTime + startOffset;
+    _tone(ch, freq, offset, dur, type, vol, freqEnd) {
+      if (!this.ctx || !this.channels[ch]) return;
+      const t = this.ctx.currentTime + offset;
       const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
+      const g = this.ctx.createGain();
       osc.type = type || 'sine';
       osc.frequency.setValueAtTime(freq, t);
-      if (freqEnd) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + dur);
-      }
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.linearRampToValueAtTime(vol, t + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      osc.connect(gain);
-      gain.connect(this.master);
+      if (freqEnd) osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g);
+      g.connect(this.channels[ch]);
       osc.start(t);
       osc.stop(t + dur + 0.02);
-      this._trackVoice(startOffset + dur);
     }
 
-    _playFilteredNoise(startOffset, dur, filterFreq, q, vol, filterType = 'bandpass') {
-      if (!this.ctx || !this.master || !this._noiseBuf) return;
-      const t = this.ctx.currentTime + startOffset;
+    _noise(ch, offset, dur, freq, q, vol, pitchMult = 1.0) {
+      if (!this.ctx || !this.channels[ch] || !this._noiseBuf) return;
+      const t = this.ctx.currentTime + offset;
       const src = this.ctx.createBufferSource();
       src.buffer = this._noiseBuf;
+      src.playbackRate.value = Math.max(0.5, Math.min(2.0, pitchMult));
       const filt = this.ctx.createBiquadFilter();
-      filt.type = filterType;
-      filt.frequency.setValueAtTime(filterFreq, t);
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(Math.min(8000, freq * pitchMult), t);
       filt.Q.value = q;
-      const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.linearRampToValueAtTime(vol, t + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       src.connect(filt);
-      filt.connect(gain);
-      gain.connect(this.master);
+      filt.connect(g);
+      g.connect(this.channels[ch]);
       src.start(t);
       src.stop(t + dur + 0.02);
-      this._trackVoice(startOffset + dur);
+    }
+
+    /**
+     * 8-Step Ascending Foundation Harmony (foundation_streak_1..8, fixed pitch=1.0, Aux channel)
+     */
+    playFoundationHarmony(streakIndex) {
+      const step = Math.max(1, Math.min(8, ((Math.max(1, streakIndex) - 1) % 8) + 1));
+      const cueName = `foundation_streak_${step}`;
+      this._record(cueName, 'aux', 1.0);
+      if (!this.enabled || !this.init()) return cueName;
+
+      const chord = FOUNDATION_HARMONIES[step - 1];
+      chord.forEach((f, idx) => {
+        this._tone('aux', f, idx * 0.018, 1.75, 'triangle', 0.19 / Math.sqrt(chord.length));
+        this._tone('aux', f * 2, idx * 0.018, 0.85, 'sine', 0.055);
+      });
+      this._noise('aux', 0, 0.03, 2400 + step * 160, 2.0, 0.04, 1.0);
+      return cueName;
+    }
+
+    /**
+     * 5 Micro-Shuffle Slices (21-39ms) with Random Micro-Pitch [0.65, 1.60]
+     */
+    playShuffleSlice() {
+      const sliceIdx = 1 + Math.floor(Math.random() * 5);
+      const pitch = this._randMicroPitch();
+      this.lastShufflePitch = pitch;
+      this._record(`card_shuffle_${sliceIdx}`, 'dealLoop', pitch);
+      if (!this.enabled || !this.init()) return;
+      const dur = 0.021 + sliceIdx * 0.0036;
+      this._noise('dealLoop', 0, dur, 1750 + sliceIdx * 120, 1.6, 0.16, pitch);
     }
 
     play(name) {
-      this._record(name);
-      if (!this.enabled) return;
-      if (!this.init()) return;
-      if (this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
+      const ch = name === 'card_deal' ? 'dealLoop'
+        : (name.startsWith('powerup_') || name === 'card_hint' || name.startsWith('new_best') ? 'aux' : 'primary');
 
-      // 13-Step Ascending Scale: finish1 .. finish13 (polyphonic, never truncated!)
-      if (name.startsWith('finish')) {
-        const idx = Math.max(1, Math.min(13, parseInt(name.slice(6), 10) || 1)) - 1;
-        const f = FINISH_FREQS[idx];
-        // Warm harp + marimba resonant harmonic stack (natural ~2.0s decay)
-        const tail = 1.85 + (idx % 3) * 0.22;
-        this._playTone(f, 0, tail, 'triangle', 0.26);
-        this._playTone(f * 2, 0, tail * 0.55, 'sine', 0.11);
-        this._playTone(f * 3, 0, 0.22, 'sine', 0.045);
-        this._playFilteredNoise(0, 0.035, 2400 + idx * 140, 2.2, 0.06);
-        return;
+      let pitch = 1.0;
+      if (name === 'card_flip') {
+        pitch = this._randMicroPitch();
       }
+      this._record(name, ch, pitch);
+      if (!this.enabled || !this.init()) return;
 
       switch (name) {
-        case 'shuffle':
-          // 1175ms layered tactile card riffle
-          for (let i = 0; i < 14; i++) {
-            const off = i * 0.068 + (i % 2) * 0.012;
-            this._playFilteredNoise(off, 0.055, 1600 + (i % 4) * 320, 1.8, 0.14);
+        case 'card_deal':
+          for (let i = 0; i < 16; i++) {
+            this._noise('dealLoop', i * 0.085, 0.035, 1850, 1.7, 0.13, 0.85 + (i % 4) * 0.12);
           }
-          break;
-        case 'card_move':
-          // Crisp paper slide & snap (80% priority)
-          this._playFilteredNoise(0, 0.085, 1950, 1.5, 0.18);
-          this._playTone(260, 0, 0.07, 'triangle', 0.07, 130);
           break;
         case 'card_flip':
-          this._playFilteredNoise(0, 0.06, 2600, 1.4, 0.15);
-          this._playTone(420, 0, 0.06, 'sine', 0.06, 620);
+          this._noise('primary', 0, 0.06, 2200, 1.5, 0.15, pitch);
+          this._tone('primary', 320 * Math.min(1.3, Math.max(0.8, pitch)), 0, 0.065, 'triangle', 0.06, 200);
           break;
-        case 'no_move':
-          // Low damped thud synced with 6pi/8px sine shake
-          this._playTone(155, 0, 0.13, 'triangle', 0.22, 92);
-          this._playTone(135, 0.12, 0.15, 'triangle', 0.18, 82);
+        case 'card_no_moves':
+          // Soft 0.24s polite rejection tap
+          this._tone('primary', 175, 0, 0.11, 'triangle', 0.18, 120);
+          this._tone('primary', 145, 0.11, 0.13, 'triangle', 0.15, 100);
           break;
-        case 'undo':
-          // Reverse swoosh back-snap
-          this._playFilteredNoise(0, 0.14, 1500, 1.6, 0.14);
-          this._playTone(460, 0, 0.16, 'sine', 0.12, 260);
+        case 'card_hint':
+          this._tone('aux', 783.99, 0, 0.42, 'sine', 0.14);
+          this._tone('aux', 1174.66, 0.12, 0.58, 'triangle', 0.16);
           break;
-        case 'hint':
-          // Crisp dual crystal chime
-          this._playTone(880, 0, 0.45, 'sine', 0.16);
-          this._playTone(1318.5, 0.11, 0.65, 'triangle', 0.18);
-          break;
-        case 'auto_complete':
-          // Uplifting arpeggio sweep on capsule press
-          [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
-            this._playTone(f, i * 0.065, 0.75, 'triangle', 0.18);
+        case 'powerup_magic_wand':
+          [659.25, 880, 1046.5, 1318.5, 1760, 2093].forEach((f, i) => {
+            this._tone('aux', f, i * 0.075, 0.72, 'sine', 0.14);
           });
           break;
-        case 'won':
-          // Grand celebratory major 9th victory fanfare
-          [523.25, 659.25, 783.99, 1046.5, 1174.66, 1318.51, 1567.98].forEach((f, i) => {
-            this._playTone(f, i * 0.09, 1.6, 'triangle', 0.22);
-            this._playTone(f * 0.5, i * 0.09, 1.4, 'sine', 0.10);
+        case 'card_undo':
+          this._noise('primary', 0, 0.10, 1500, 1.6, 0.12, 0.9);
+          this._tone('primary', 420, 0, 0.14, 'sine', 0.11, 270);
+          break;
+        case 'win_card_whoosh':
+          this._noise('aux', 0, 0.28, 1400, 1.2, 0.12, 1.1);
+          break;
+        case 'win_trumpet':
+          [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((f, i) => {
+            this._tone('aux', f, i * 0.11, 1.4, 'triangle', 0.20);
+            this._tone('aux', f * 0.5, i * 0.11, 1.3, 'sine', 0.09);
           });
           break;
-        case 'audio_complete_page':
-          [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
-            this._playTone(f, i * 0.07, 0.9, 'triangle', 0.18);
-          });
-          break;
-        case 'audio_levelup':
-          [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) => {
-            this._playTone(f, i * 0.08, 0.85, 'triangle', 0.22);
-          });
-          break;
-        case 'audio_collect_coins':
-          for (let i = 0; i < 6; i++) {
-            this._playTone(1480 + i * 160, i * 0.075, 0.28, 'sine', 0.16);
-            this._playTone(2960 + i * 160, i * 0.075, 0.14, 'sine', 0.07);
+        case 'win_counter_increase':
+          for (let i = 0; i < 8; i++) {
+            this._tone('aux', 580 + i * 75, i * 0.08, 0.18, 'sine', 0.10);
           }
           break;
-        case 'audio_progress':
-          this._playTone(392, 0, 0.35, 'sine', 0.14, 587.33);
-          break;
-        case 'daily_crown':
-          // Royal stamp + bright crown chime
-          this._playTone(180, 0, 0.16, 'triangle', 0.24, 90);
-          [783.99, 987.77, 1174.66, 1567.98].forEach((f, i) => {
-            this._playTone(f, 0.08 + i * 0.07, 0.8, 'triangle', 0.20);
+        case 'new_best_alltime':
+          [523.25, 783.99, 1046.5, 1318.51, 1567.98, 2093].forEach((f, i) => {
+            this._tone('aux', f, i * 0.09, 1.1, 'triangle', 0.18);
           });
           break;
-        case 'gift_open':
-          this._playTone(240, 0, 0.14, 'sine', 0.20, 520);
-          [659.25, 880, 1046.5, 1318.5, 1760].forEach((f, i) => {
-            this._playTone(f, 0.12 + i * 0.06, 0.75, 'triangle', 0.20);
+        case 'xp_coin_loop':
+          for (let i = 0; i < 5; i++) {
+            this._tone('aux', 1240 + i * 140, i * 0.065, 0.24, 'sine', 0.14);
+          }
+          break;
+        case 'level_reveal':
+          [440, 554.37, 659.25, 880, 1108.73, 1318.5].forEach((f, i) => {
+            this._tone('aux', f, i * 0.085, 0.95, 'triangle', 0.19);
           });
           break;
-        case 'joker_cast':
-          [587.33, 739.99, 880, 1174.66, 1479.98].forEach((f, i) => {
-            this._playTone(f, i * 0.055, 0.65, 'sine', 0.20);
+        case 'daily_medal':
+          this._tone('aux', 220, 0, 0.14, 'triangle', 0.18, 110);
+          [783.99, 987.77, 1318.51, 1567.98].forEach((f, i) => {
+            this._tone('aux', f, 0.08 + i * 0.075, 0.75, 'triangle', 0.17);
           });
           break;
-        case 'audio_popup_enter':
-          // 120ms soft open cue
-          this._playTone(340, 0, 0.12, 'sine', 0.12, 540);
+        case 'ui_click':
+          this._tone('primary', 520, 0, 0.055, 'sine', 0.08, 660);
           break;
-        case 'audio_popup_exit':
-          // 120ms crisp close cue
-          this._playTone(480, 0, 0.12, 'sine', 0.11, 290);
+        case 'popup_open':
+          this._tone('primary', 360, 0, 0.10, 'sine', 0.10, 540);
+          break;
+        case 'popup_close':
+          this._tone('primary', 480, 0, 0.10, 'sine', 0.09, 300);
           break;
         default:
-          this._playTone(520, 0, 0.08, 'sine', 0.09);
+          this._tone('primary', 480, 0, 0.07, 'sine', 0.08);
       }
-    }
-
-    playFoundationScale(comboIndex) {
-      // 1..13 cyclic ascending scale
-      const step = ((Math.max(1, comboIndex) - 1) % 13) + 1;
-      this.play(`finish${step}`);
-      return `finish${step}`;
     }
   }
 
+  /**
+   * Optional 9-Level Haptics Motor Engine (VFX Spec 7.2)
+   * Levels: Selection, ImpactLight, ImpactMedium, ImpactHeavy, Success, Warning, Failure, Long, Custom
+   */
   class HapticsController {
     constructor() {
-      this.enabled = false; // Default OFF per Spec 4.6 & VFX Spec 7.1
-      this.throttleMs = window.SolitaireApp.CONFIG.HAPTIC_THROTTLE_MS || 80;
-      this.lastTriggeredAt = 0;
+      this.enabled = false; // Default OFF per Spec 8.2
+      this.levels = Object.keys(HAPTIC_LEVELS);
+      this.history = [];
       this.totalFired = 0;
-      this.totalThrottled = 0;
-      this.lastTier = null;
-      this.lastScenario = null;
+      this.lastLevel = null;
+      this.lastEvent = null;
       this.listeners = [];
     }
 
@@ -277,28 +278,24 @@ window.SolitaireApp = window.SolitaireApp || {};
     }
 
     _notify() {
-      this.listeners.forEach((fn) => fn(this.getStatus()));
+      const st = this.getStatus();
+      this.listeners.forEach((fn) => fn(st));
     }
 
-    trigger(tier = 'selection', scenario = 'ui_tap') {
+    trigger(level = 'Selection', eventName = 'ui_click') {
+      const spec = HAPTIC_LEVELS[level] || HAPTIC_LEVELS.Selection;
       if (!this.enabled) return false;
-      const now = performance.now();
-      if (this.lastTriggeredAt > 0 && now - this.lastTriggeredAt < this.throttleMs) {
-        this.totalThrottled++;
-        this._notify();
-        return false;
-      }
-      this.lastTriggeredAt = now;
       this.totalFired++;
-      this.lastTier = tier;
-      this.lastScenario = scenario;
+      this.lastLevel = level;
+      this.lastEvent = eventName;
+      this.history.unshift({ level, eventName, ts: performance.now() });
+      if (this.history.length > 30) this.history.pop();
 
-      const pattern = tier === 'heavy' ? [30, 22, 30] : tier === 'light' ? 18 : 10;
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         try {
-          navigator.vibrate(pattern);
+          navigator.vibrate(spec.pattern);
         } catch (_) {
-          // Ignore unsupported browser permissions
+          // Ignore browser restrictions
         }
       }
       this._notify();
@@ -308,11 +305,11 @@ window.SolitaireApp = window.SolitaireApp || {};
     getStatus() {
       return {
         enabled: this.enabled,
-        throttleMs: this.throttleMs,
+        levelCount: this.levels.length,
+        levels: this.levels,
         totalFired: this.totalFired,
-        totalThrottled: this.totalThrottled,
-        lastTier: this.lastTier,
-        lastScenario: this.lastScenario,
+        lastLevel: this.lastLevel,
+        lastEvent: this.lastEvent,
       };
     }
   }

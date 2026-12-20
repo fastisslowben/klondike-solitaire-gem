@@ -1,6 +1,8 @@
 /**
- * UI Controller, Board Geometry Engine, Single-Pointer Interaction System,
- * and Peripheral Systems Manager for Classic Klondike Solitaire.
+ * Table-First UI Controller, Dual-Reference Portrait/Landscape Layout Engine,
+ * Linear Dynamic Stack Compression, Velocity-Tilt Drag Physics, All-Table Nearest Snap,
+ * T1-T4 Choreographies (Deal, 3D Flip, 4-Stage Hint, 4-Stage Boost Shuffle, Quickplay, Cascade),
+ * and 100% IAA Modals Manager.
  */
 window.SolitaireApp = window.SolitaireApp || {};
 
@@ -10,16 +12,14 @@ window.SolitaireApp = window.SolitaireApp || {};
   const sound = window.SolitaireApp.sound;
   const haptics = window.SolitaireApp.haptics;
   const storage = window.SolitaireApp.storage;
-  const monetization = window.SolitaireApp.monetization;
+  const iaa = window.SolitaireApp.monetization;
   const VFX = window.SolitaireApp.VFX;
 
   const $ = (id) => document.getElementById(id);
 
   function fmtTime(sec) {
     const s = Math.max(0, Math.floor(sec));
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   }
 
   function todayIso() {
@@ -30,87 +30,102 @@ window.SolitaireApp = window.SolitaireApp || {};
   class SolitaireUI {
     constructor(engine) {
       this.engine = engine;
-      this.shell = $('app-shell');
-      this.viewHome = $('view-home');
-      this.viewGame = $('view-game');
+      this.root = $('app-root');
       this.boardStage = $('board-stage');
       this.slotsLayer = $('slots-layer');
       this.cardsLayer = $('cards-layer');
       this.fxLayer = $('fx-layer');
       this.dragLayer = $('drag-layer');
 
-      this.particles = new VFX.SharedParticleEmitter($('particle-canvas'));
-      this.cascade = new VFX.ParabolicCardBatchRenderer($('cascade-canvas'), $('cascade-skip-hint'));
-      this.wheel = new VFX.MultiplierWheelController($('wheel-pointer'), $('wheel-btn-label'));
+      this.baize = new VFX.ClubBaizeRenderer($('table-bg-canvas'));
+      this.particles = new VFX.LocalParticleEmitter($('particle-canvas'));
+      this.cascade = new VFX.VictoryCascadeRenderer($('cascade-canvas'), $('cascade-skip-hint'));
 
-      // Layout & Auto-Shrink state
-      this.layout = { cardW: 48, cardH: 72, gapH: 4, marginH: 6, topY: 10, tableauY: 100 };
-      this.colShrunk = [false, false, false, false, false, false, false];
-      this.reboundTimers = [null, null, null, null, null, null, null];
+      this.layout = {
+        isLandscape: false,
+        cardW: 50,
+        cardH: 71.25,
+        gapH: 4,
+        marginH: 6,
+        topY: 10,
+        tableauY: 96,
+      };
       this.slotRects = { foundations: [], tableau: [], stock: null, waste: null };
 
-      // Single-pointer lock & interaction state
+      // Single-pointer lock + Velocity-Tilt drag state
       this.activePointerId = null;
       this.dragState = null;
-      this.isAutoCompleting = false;
-      this.boardLocked = false;
-      this.deadlockPromptShownForMoves = -1;
-      this.autoHintTimer = null;
-      this.gameTimerInterval = null;
-      this.monetizationTickInterval = null;
+      this.lastDragTiltDeg = 0;
+      this.maxObservedDragTiltDeg = 0;
+      this.lastNearestSnapTarget = null;
+      this.lastHintResult = null;
+      this.lastPraiseShown = false;
 
-      // Modal sub-states
-      this.shopTab = 'bg';
+      // Locks & timers
+      this.boardLocked = false;
+      this.isAutoCompleting = false;
+      this.isShuffling = false;
+      this.hintTimers = [];
+      this.deadlockCheckedMoves = -1;
+      this.deadlockTimer = null;
+      this.quickplayFastTestMode = false;
+
+      // Modal states
+      this.themeTab = 'bg';
       this.statsMode = 1;
       this.puzzleViewAct = 1;
-      this.giftSelectedTier = 1;
       this.calYear = new Date().getFullYear();
-      this.calMonth = new Date().getMonth(); // 0..11
+      this.calMonth = new Date().getMonth();
       this.calSelectedDate = todayIso();
-      this.victoryClaimed = false;
-      this.victoryBaseCoins = 15;
       this._pendingConfirmCb = null;
-      this._pendingAdCb = null;
-      this._adTimerId = null;
+      this._pendingRvCb = null;
+      this._rvTimerId = null;
+      this._victoryXpDoubled = false;
+      this._lastVictoryBaseXp = 100;
     }
 
     init() {
       this._installDialogClosedByFallback();
-      this._bindGlobalEvents();
-      this._applyAllSettingsToDOM();
-      this.renderHome();
-      this._startTimers();
+      this._bindEvents();
+      this._applyThemeAndSettings();
 
-      // Update Haptics telemetry live
       haptics.onChange((st) => {
         const el = $('set-haptic-telemetry');
         if (el) {
-          el.textContent = `触觉节流器：${st.throttleMs}ms 最小间隔 · 已触发 ${st.totalFired} 次 / 节流拦截 ${st.totalThrottled} 次`;
+          el.textContent = `9级触觉引擎 (${st.levelCount}档)：${st.enabled ? '开启' : '待机'} · 已触发 ${st.totalFired} 次${st.lastLevel ? ` · 最近 ${st.lastLevel} (${st.lastEvent})` : ''}`;
         }
       });
 
-      // Update Monetization UI live
-      monetization.onChange(() => {
-        this.updateBannerVisibility();
-        if ($('dlg-monetization').open) this.renderMonetizationModal();
+      iaa.onChange(() => {
+        this.updateBannerLayout();
+        if ($('dlg-iaa').open) this.renderIaaModal();
       });
 
-      // Resize observer for crisp multi-viewport card geometry
       window.addEventListener('resize', () => {
-        if (!this.viewGame.hidden) {
-          this.renderBoard();
-        }
+        this.updateBannerLayout();
+        this._renderBaizeBg();
+        this.renderBoard();
       });
 
-      // Pause timer on tab hide (Spec 5.2)
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden && !this.viewGame.hidden) {
-          this._saveCurrentSnapshot();
-        }
+        if (document.hidden) this._saveSnapshot();
       });
+
+      // TABLE-FIRST ENTRY: Cold launch goes DIRECTLY to the playable card table!
+      const saved = storage.loadSnapshot();
+      if (saved && !saved.won && saved.codes && saved.codes.length === 52) {
+        this.engine.restoreSnapshot(saved);
+        this._syncDailyDarken();
+        this.updateBannerLayout();
+        this._renderBaizeBg();
+        this.renderBoard();
+      } else {
+        this.startNewGame('auto', { skipDealAnim: true });
+      }
+
+      this._startMainTick();
     }
 
-    // Modern Web Guidance fallback for browsers without native dialog closedby="any"
     _installDialogClosedByFallback() {
       if ('closedBy' in HTMLDialogElement.prototype) return;
       const outside = (e, dlg) => {
@@ -118,29 +133,27 @@ window.SolitaireApp = window.SolitaireApp || {};
         return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
       };
       document.querySelectorAll('dialog[closedby="any"]').forEach((dlg) => {
-        let pressedOut = false;
-        dlg.addEventListener('pointerdown', (e) => { pressedOut = outside(e, dlg); });
-        dlg.addEventListener('pointerup', (e) => {
-          if (pressedOut && outside(e, dlg)) this.closeDialog(dlg.id);
-        });
+        let out = false;
+        dlg.addEventListener('pointerdown', (e) => { out = outside(e, dlg); });
+        dlg.addEventListener('pointerup', (e) => { if (out && outside(e, dlg)) this.closeDialog(dlg.id); });
       });
     }
 
     openDialog(id) {
       const dlg = $(id);
       if (!dlg || dlg.open) return;
-      sound.play('audio_popup_enter');
+      sound.play('popup_open');
       dlg.showModal();
     }
 
     closeDialog(id) {
       const dlg = $(id);
       if (!dlg || !dlg.open) return;
-      sound.play('audio_popup_exit');
+      sound.play('popup_close');
       dlg.close();
     }
 
-    showToast(msg, duration = 2200) {
+    showToast(msg, dur = 2200) {
       const host = $('toast-host');
       if (!host) return;
       const item = document.createElement('div');
@@ -151,71 +164,83 @@ window.SolitaireApp = window.SolitaireApp || {};
         item.style.opacity = '0';
         item.style.transition = 'opacity 180ms';
         setTimeout(() => item.remove(), 200);
-      }, duration);
+      }, dur);
+    }
+
+    showPraiseToast(text) {
+      const el = $('praise-toast');
+      $('praise-toast-text').textContent = text;
+      el.hidden = false;
+      if (typeof el.showPopover === 'function') {
+        try { el.showPopover(); } catch (_) {}
+      }
+      this.lastPraiseShown = true;
+      setTimeout(() => {
+        if (typeof el.hidePopover === 'function') {
+          try { el.hidePopover(); } catch (_) {}
+        }
+        el.hidden = true;
+      }, 3800);
     }
 
     askConfirm(title, message, confirmLabel, onConfirm) {
       $('dlg-confirm-title').textContent = title;
       $('dlg-confirm-msg').textContent = message;
-      const confirmBtn = $('dlg-confirm').querySelector('button[value="confirm"]');
-      if (confirmBtn) confirmBtn.textContent = confirmLabel || '确认';
+      const btn = $('dlg-confirm').querySelector('button[value="confirm"]');
+      if (btn) btn.textContent = confirmLabel || '确认';
       this._pendingConfirmCb = onConfirm;
       this.openDialog('dlg-confirm');
     }
 
-    // Simulated Rewarded Video Player (decouples impression vs full-completion reward!)
-    playRewardedVideo(placementId, titleText, onRewardComplete) {
-      const dlg = $('dlg-ad');
-      $('ad-type-badge').textContent = '激励视频模拟';
-      $('dlg-ad-title').textContent = titleText || '观看激励视频领取奖励';
-      $('ad-desc').textContent = '完整观看结束后自动解锁奖励，并刷新 60 秒全屏共享免插屏冷却。';
-      const fill = $('ad-progress-fill');
-      const timerEl = $('ad-countdown');
-      const claimBtn = $('btn-ad-claim');
+    /**
+     * 100% IAA Simulated Rewarded Video Player (sets anti-force-kill pendingAdPlaying sentinel!)
+     */
+    playRewardedVideo(placementId, titleText, onComplete) {
+      $('dlg-rv-title').textContent = titleText || '激励视频播放中';
+      $('rv-desc').textContent = `广告位 [${placementId}] · 完整观看自动发奖（已挂载广告期强杀监测标记）`;
+      const fill = $('rv-progress-fill');
+      const timerEl = $('rv-countdown');
+      const claimBtn = $('btn-rv-claim');
       fill.style.width = '0%';
       claimBtn.disabled = true;
-      timerEl.textContent = '2.0s';
+      timerEl.textContent = '1.8s';
 
-      this._pendingAdCb = () => {
-        monetization.completeRewardedVideo(placementId);
-        if (typeof onRewardComplete === 'function') onRewardComplete();
+      iaa.markPendingAdPlaying(true);
+      this._pendingRvCb = () => {
+        iaa.completeRewardedVideo(placementId);
+        if (typeof onComplete === 'function') onComplete();
       };
 
-      this.openDialog('dlg-ad');
-      const totalMs = 1800;
+      this.openDialog('dlg-rv');
+      const totalMs = 1600;
       const start = performance.now();
-      clearInterval(this._adTimerId);
-      this._adTimerId = setInterval(() => {
-        const elapsed = performance.now() - start;
-        const pct = Math.min(100, (elapsed / totalMs) * 100);
+      clearInterval(this._rvTimerId);
+      this._rvTimerId = setInterval(() => {
+        const el = performance.now() - start;
+        const pct = Math.min(100, (el / totalMs) * 100);
         fill.style.width = `${pct.toFixed(1)}%`;
-        const rem = Math.max(0, (totalMs - elapsed) / 1000);
-        timerEl.textContent = `${rem.toFixed(1)}s`;
-        if (elapsed >= totalMs) {
-          clearInterval(this._adTimerId);
-          timerEl.textContent = '已完成 ✓';
+        timerEl.textContent = el >= totalMs ? '已完成 ✓' : `${Math.max(0, (totalMs - el) / 1000).toFixed(1)}s`;
+        if (el >= totalMs) {
+          clearInterval(this._rvTimerId);
           claimBtn.disabled = false;
         }
       }, 60);
     }
 
-    _bindGlobalEvents() {
-      // Unlock Web Audio on first user interaction
+    _bindEvents() {
       const unlockAudio = () => {
         sound.init();
         window.removeEventListener('pointerdown', unlockAudio);
       };
       window.addEventListener('pointerdown', unlockAudio);
 
-      // Close dialog buttons
       document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          haptics.trigger('selection', 'ui_close');
+          haptics.trigger('Selection', 'ui_close');
           this.closeDialog(btn.dataset.closeDialog);
         });
       });
 
-      // Confirm dialog returnValue handling (Modern Web Guidance!)
       const confirmDlg = $('dlg-confirm');
       confirmDlg.addEventListener('close', () => {
         const val = confirmDlg.returnValue;
@@ -226,100 +251,85 @@ window.SolitaireApp = window.SolitaireApp || {};
         this._pendingConfirmCb = null;
       });
 
-      // Simulated Ad Player controls
-      $('btn-ad-skip-early').addEventListener('click', () => {
-        clearInterval(this._adTimerId);
-        this._pendingAdCb = null;
-        this.closeDialog('dlg-ad');
-        this.showToast('未完整观看视频，未发放奖励');
+      $('btn-rv-abort').addEventListener('click', () => {
+        clearInterval(this._rvTimerId);
+        this._pendingRvCb = null;
+        iaa.markPendingAdPlaying(false);
+        this.closeDialog('dlg-rv');
+        this.showToast('未完整观看激励视频，未发放奖励');
       });
-      $('btn-ad-claim').addEventListener('click', () => {
-        clearInterval(this._adTimerId);
-        const cb = this._pendingAdCb;
-        this._pendingAdCb = null;
-        this.closeDialog('dlg-ad');
+      $('btn-rv-claim').addEventListener('click', () => {
+        clearInterval(this._rvTimerId);
+        const cb = this._pendingRvCb;
+        this._pendingRvCb = null;
+        this.closeDialog('dlg-rv');
         if (cb) cb();
       });
 
-      // ---- Home Screen Buttons ----
-      $('btn-home-play').addEventListener('click', () => {
-        haptics.trigger('selection', 'home_play');
-        const snap = storage.loadSnapshot();
-        if (snap && !snap.won) {
-          this.engine.restoreSnapshot(snap);
-          this.showGameView();
-          this.renderBoard();
-          this.showToast('已无缝恢复上次对局进度');
-        } else {
-          this.startNewGame('auto');
-        }
-      });
-      $('btn-home-newmenu').addEventListener('click', () => this.openDialog('dlg-newgame'));
-      $('btn-home-shop').addEventListener('click', () => { this.renderShop(); this.openDialog('dlg-shop'); });
-      $('btn-home-coins').addEventListener('click', () => { this.renderShop(); this.openDialog('dlg-shop'); });
-      $('btn-home-jokers').addEventListener('click', () => { this.openDialog('dlg-newgame'); });
-      $('btn-home-stats').addEventListener('click', () => { this.renderStats(); this.openDialog('dlg-stats'); });
-      $('btn-home-settings').addEventListener('click', () => { this.renderSettings(); this.openDialog('dlg-settings'); });
-      $('btn-home-monetization').addEventListener('click', () => { this.renderMonetizationModal(); this.openDialog('dlg-monetization'); });
-      $('btn-open-daily').addEventListener('click', () => { this.renderDailyModal(); this.openDialog('dlg-daily'); });
-      $('btn-open-puzzle').addEventListener('click', () => { this.renderPuzzleModal(); this.openDialog('dlg-puzzle'); });
-      $('btn-open-gifts').addEventListener('click', () => { this.renderGiftModal(); this.openDialog('dlg-gift'); });
+      // Top HUD & Assist Dock & Portrait 5-Key Bottom Nav
+      $('btn-open-profile').addEventListener('click', () => { this.renderThemesModal(); this.openDialog('dlg-themes'); });
+      $('btn-open-iaa').addEventListener('click', () => { this.renderIaaModal(); this.openDialog('dlg-iaa'); });
 
-      // ---- In-Game HUD & 5-Key Bottom Nav ----
-      $('btn-back-home').addEventListener('click', () => {
-        haptics.trigger('selection', 'back_home');
-        this._saveCurrentSnapshot();
-        monetization.tryInterstitial('game_gohome');
-        this.showHomeView();
-      });
-      $('btn-game-joker').addEventListener('click', () => this.handleBoardJokerClick());
-      $('btn-game-monetization').addEventListener('click', () => { this.renderMonetizationModal(); this.openDialog('dlg-monetization'); });
-      $('btn-banner-remove').addEventListener('click', () => { this.renderMonetizationModal(); this.openDialog('dlg-monetization'); });
+      $('nav-settings').addEventListener('click', () => this._runAction('settings'));
+      $('nav-daily').addEventListener('click', () => this._runAction('daily'));
+      $('nav-newgame').addEventListener('click', () => this._runAction('newgame'));
+      $('nav-hint').addEventListener('click', () => this._runAction('hint'));
+      $('nav-undo').addEventListener('click', () => this._runAction('undo'));
 
-      $('nav-settings').addEventListener('click', () => { haptics.trigger('selection', 'nav'); this.renderSettings(); this.openDialog('dlg-settings'); });
-      $('nav-shop').addEventListener('click', () => { haptics.trigger('selection', 'nav'); this.renderShop(); this.openDialog('dlg-shop'); });
-      $('nav-newgame').addEventListener('click', () => { haptics.trigger('selection', 'nav'); this.openDialog('dlg-newgame'); });
-      $('nav-hint').addEventListener('click', () => { haptics.trigger('selection', 'nav'); this.triggerHint(); });
-      $('nav-undo').addEventListener('click', () => { haptics.trigger('selection', 'nav'); this.triggerUndo(); });
+      $('btn-board-wand').addEventListener('click', () => this._runAction('wand'));
+      $('btn-board-shuffle').addEventListener('click', () => this._runAction('shuffle'));
+      $('btn-board-themes').addEventListener('click', () => this._runAction('themes'));
+      $('btn-board-puzzle').addEventListener('click', () => this._runAction('puzzle'));
       $('btn-autocomplete').addEventListener('click', () => this.runAutoComplete());
 
-      // ---- New Game Modal ----
+      // Landscape Side Rail Buttons
+      document.querySelectorAll('.rail-btn[data-action]').forEach((btn) => {
+        btn.addEventListener('click', () => this._runAction(btn.dataset.action));
+      });
+
+      // New Game Modal
       $('btn-deal-winning').addEventListener('click', () => {
         this.closeDialog('dlg-newgame');
-        monetization.tryInterstitial('game_new');
+        iaa.tryInterstitial('game_new');
         this.startNewGame('winning');
       });
       $('btn-deal-replay').addEventListener('click', () => {
         this.closeDialog('dlg-newgame');
-        monetization.tryInterstitial('game_replay');
+        iaa.tryInterstitial('game_replay');
         this.replayCurrentGame();
       });
       $('btn-deal-random').addEventListener('click', () => {
         this.closeDialog('dlg-newgame');
-        monetization.tryInterstitial('game_new');
+        iaa.tryInterstitial('game_new');
         this.startNewGame('random');
       });
       $('btn-deal-icebreaker').addEventListener('click', () => {
         this.closeDialog('dlg-newgame');
         this.startNewGame('icebreaker');
       });
-      $('btn-deal-deadlock-demo').addEventListener('click', () => {
+      $('btn-deal-deadlock').addEventListener('click', () => {
         this.closeDialog('dlg-newgame');
-        this.startNewGame('deadlock_demo');
+        this.startNewGame('deadlock_demo', { skipDealAnim: true });
+      });
+      $('btn-newgame-stats').addEventListener('click', () => {
+        this.closeDialog('dlg-newgame');
+        this.renderStatsModal();
+        this.openDialog('dlg-stats');
+      });
+      $('btn-newgame-themes').addEventListener('click', () => {
+        this.closeDialog('dlg-newgame');
+        this.renderThemesModal();
+        this.openDialog('dlg-themes');
       });
 
-      // ---- Deadlock & Joker Modal ----
-      $('btn-deadlock-use-joker').addEventListener('click', () => this.executeJokerFromModal());
-      $('btn-deadlock-ad-joker').addEventListener('click', () => {
+      // Deadlock Modal (Priority: Wand RV Gold -> Shuffle -> Undo -> Replay)
+      $('btn-deadlock-wand').addEventListener('click', () => {
         this.closeDialog('dlg-deadlock');
-        this.playRewardedVideo('joker_rescue', '领取免费紫金霓虹万能卡', () => {
-          storage.state.jokers += 1;
-          storage.save();
-          this.updateHUD();
-          this.renderHome();
-          this.showToast('🎉 获得 1 张紫金霓虹万能卡，正在为您破局！');
-          this.executeJokerRescue();
-        });
+        this.triggerMagicWand();
+      });
+      $('btn-deadlock-shuffle').addEventListener('click', () => {
+        this.closeDialog('dlg-deadlock');
+        this.triggerBoostShuffle();
       });
       $('btn-deadlock-undo').addEventListener('click', () => {
         this.closeDialog('dlg-deadlock');
@@ -327,68 +337,40 @@ window.SolitaireApp = window.SolitaireApp || {};
       });
       $('btn-deadlock-replay').addEventListener('click', () => {
         this.closeDialog('dlg-deadlock');
-        monetization.tryInterstitial('game_losereplay');
+        if (this.engine.moves > 0 && !this.engine.won) {
+          storage.recordGameLoss({ drawCount: this.engine.drawCount, scoreMode: this.engine.scoreMode, score: this.engine.score });
+          iaa.recordBehavior('losses');
+        }
+        iaa.tryInterstitial('game_replay');
         this.replayCurrentGame();
       });
-      $('btn-deadlock-new').addEventListener('click', () => {
-        this.closeDialog('dlg-deadlock');
-        if (this.engine.moves > 0 && !this.engine.won) {
-          storage.recordGameLoss({
-            drawCount: this.engine.drawCount,
-            scoreMode: this.engine.scoreMode,
-            score: this.engine.score,
-          });
-        }
-        monetization.tryInterstitial('game_lose');
-        this.startNewGame('winning');
-      });
 
-      // ---- Victory Settlement & Multiplier Wheel ----
-      $('btn-vic-wheel-ad').addEventListener('click', () => {
-        if (this.victoryClaimed) return;
-        const frozen = this.wheel.freeze();
-        this.playRewardedVideo('wheel_multiplier', `锁定 ×${frozen.mult} 倍率 (+${frozen.coins} 金币)`, () => {
-          this.victoryClaimed = true;
-          storage.state.coins += frozen.coins;
-          storage.save();
-          sound.play('audio_collect_coins');
-          $('btn-vic-wheel-ad').disabled = true;
-          $('wheel-btn-label').textContent = `已领取 ×${frozen.mult} (+${frozen.coins} 金币) ✓`;
-          this.renderHome();
-          this.showToast(`🪙 获得 ${frozen.coins} 金币 (×${frozen.mult})！`);
+      // Victory Modal
+      $('btn-vic-rv-xp').addEventListener('click', () => {
+        if (this._victoryXpDoubled) return;
+        this.closeDialog('dlg-victory');
+        this.playRewardedVideo('rv_xp_booster', `XP 翻倍加速 (+${this._lastVictoryBaseXp} XP)`, () => {
+          this._victoryXpDoubled = true;
+          const res = storage.addXp(this._lastVictoryBaseXp);
+          sound.play(res.leveledUp ? 'level_reveal' : 'xp_coin_loop');
+          haptics.trigger(res.leveledUp ? 'Success' : 'ImpactLight', 'xp_collect');
+          this.updateHUD();
+          this._refreshVictoryXpDisplay(res);
+          this.openDialog('dlg-victory');
+          this.showToast(`⚡ 已额外领取 +${this._lastVictoryBaseXp} XP！`);
         });
+      });
+      $('btn-vic-replay').addEventListener('click', () => {
+        this.closeDialog('dlg-victory');
+        this.replayCurrentGame();
       });
       $('btn-vic-next').addEventListener('click', () => {
-        this._claimBaseVictoryCoinsIfNeeded();
-        this.wheel.stop();
         this.closeDialog('dlg-victory');
-        // Victory Gate 2 fallback (silently skipped if Gate 1 or Wheel Rewarded Video refreshed 60s lock!)
-        monetization.triggerVictoryGate2('game_nextdeal');
+        iaa.tryInterstitial('game_new');
         this.startNewGame('winning');
       });
-      $('btn-vic-home').addEventListener('click', () => {
-        this._claimBaseVictoryCoinsIfNeeded();
-        this.wheel.stop();
-        this.closeDialog('dlg-victory');
-        monetization.triggerVictoryGate2('game_gohome');
-        this.showHomeView();
-      });
 
-      // ---- 7-Color 3D Gift Box Modal ----
-      $('btn-gift-open-action').addEventListener('click', () => this.openSelectedGiftBox());
-      $('btn-protect-streak').addEventListener('click', () => {
-        this.closeDialog('dlg-gift');
-        this.playRewardedVideo('streak_protect', '保护 7 色连胜进度', () => {
-          if (storage.restoreBrokenStreak()) {
-            this.showToast('🛡️ 连胜进度已成功恢复！');
-            this.renderHome();
-            this.renderGiftModal();
-            this.openDialog('dlg-gift');
-          }
-        });
-      });
-
-      // ---- Daily Challenge Modal ----
+      // Daily Challenge Calendar
       $('btn-cal-prev').addEventListener('click', () => {
         this.calMonth -= 1;
         if (this.calMonth < 0) { this.calMonth = 11; this.calYear -= 1; }
@@ -403,408 +385,312 @@ window.SolitaireApp = window.SolitaireApp || {};
         this.closeDialog('dlg-daily');
         this.startDailyChallenge(this.calSelectedDate);
       });
-      $('btn-daily-quick-makeup').addEventListener('click', () => {
+      $('btn-daily-makeup').addEventListener('click', () => {
         const dStr = this.calSelectedDate;
         if (storage.state.daily.completedDates[dStr]) {
-          this.showToast('该日期已完成挑战 👑');
+          this.showToast('该日期已获得皇冠奖牌 👑');
           return;
         }
         this.closeDialog('dlg-daily');
-        this.playRewardedVideo('daily_makeup', `补签每日挑战 (${dStr})`, () => {
-          storage.state.daily.completedDates[dStr] = { score: 850, timeSec: 95, moves: 78, makeup: true };
-          const ym = dStr.slice(0, 7);
-          const res = storage.checkDailyTrophies(ym);
+        this.playRewardedVideo('rv_daily_makeup', `每日挑战补签 (${dStr})`, () => {
+          storage.state.daily.completedDates[dStr] = { score: 6200, timeSec: 92, moves: 78, makeup: true };
+          const res = storage.checkDailyTrophies(dStr.slice(0, 7));
           storage.save();
-          sound.play('daily_crown');
-          this.showToast(`👑 已补签 ${dStr}！本月累计 ${res.winsInMonth} 天`);
-          this.renderHome();
+          sound.play('daily_medal');
+          haptics.trigger('Success', 'daily_medal_fly');
+          this.updateHUD();
           this.renderDailyModal();
           this.openDialog('dlg-daily');
+          this.showToast(`👑 已补签 ${dStr}！本月累计 ${res.winsInMonth} 天`);
         });
       });
 
-      // ---- 3-Act Jigsaw Puzzle Modal ----
+      // 3-Act Puzzle Modal
       document.querySelectorAll('[data-puzzle-act]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.puzzleViewAct = parseInt(btn.dataset.puzzleAct, 10);
           this.renderPuzzleModal();
         });
       });
-      $('btn-puzzle-reveal-one').addEventListener('click', () => {
-        const cost = 20;
-        if (storage.state.coins < cost) {
-          this.showToast('金币不足 20，可通过牌局胜利或商店免费视频获取');
-          return;
-        }
-        const actCfg = CFG.PUZZLE_ACTS.find((a) => a.act === this.puzzleViewAct);
-        const curUnlocked = storage.state.puzzle.unlocked[this.puzzleViewAct] || [];
-        if (curUnlocked.length >= actCfg.totalPieces) {
-          this.showToast('当前幕拼图已全部集齐！');
-          return;
-        }
-        storage.state.coins -= cost;
-        const res = storage.unlockNextPuzzlePiece(this.puzzleViewAct);
-        sound.play('finish7');
-        this.renderPuzzleModal();
-        this.renderHome();
-        if (res && res.actCompleted) {
-          sound.play('won');
-          this.showToast(`🎉 恭喜集齐第 ${res.act} 幕拼图！奖励 +${actCfg.rewardCoins}金币 +${actCfg.rewardJokers}万能卡`);
-        }
-      });
-      $('btn-puzzle-play').addEventListener('click', () => {
+      $('btn-puzzle-rv-double').addEventListener('click', () => {
         this.closeDialog('dlg-puzzle');
-        if (this.viewGame.hidden) {
-          this.startNewGame('auto');
-        }
+        this.playRewardedVideo('rv_puzzle_double', '激励视频领取 2 块拼图碎片', () => {
+          const r1 = storage.unlockNextPuzzlePiece(this.puzzleViewAct);
+          const r2 = storage.unlockNextPuzzlePiece(this.puzzleViewAct);
+          sound.play('xp_coin_loop');
+          haptics.trigger('Success', 'puzzle_snap');
+          this.updateHUD();
+          this.renderPuzzleModal();
+          this.openDialog('dlg-puzzle');
+          if ((r1 && r1.actCompleted) || (r2 && r2.actCompleted)) {
+            this.showToast('🎉 恭喜集齐本幕拼图！');
+          } else {
+            this.showToast('🧩 成功放入 2 块拼图碎片！');
+          }
+        });
       });
 
-      // ---- Theme Shop Modal ----
-      document.querySelectorAll('[data-shop-tab]').forEach((btn) => {
+      // Appearance / Themes Modal
+      document.querySelectorAll('[data-theme-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.shopTab = btn.dataset.shopTab;
-          this.renderShop();
-        });
-      });
-      $('btn-shop-free-coins').addEventListener('click', () => {
-        this.closeDialog('dlg-shop');
-        this.playRewardedVideo('shop_free_coins', '商店免费领取 +40 金币', () => {
-          storage.state.coins += CFG.MONETIZATION.REWARD_COINS_AMOUNT;
-          storage.save();
-          sound.play('audio_collect_coins');
-          this.renderHome();
-          this.renderShop();
-          this.openDialog('dlg-shop');
-          this.showToast('🪙 已领取 +40 金币！');
+          this.themeTab = btn.dataset.themeTab;
+          this.renderThemesModal();
         });
       });
 
-      // ---- 17-Metric Stats Modal ----
+      // 17-Metric Stats Modal
       document.querySelectorAll('[data-stats-mode]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.statsMode = parseInt(btn.dataset.statsMode, 10);
-          this.renderStats();
+          this.renderStatsModal();
         });
       });
       $('btn-stats-reset').addEventListener('click', () => {
-        const modeName = this.statsMode === 3 ? '翻 3 张 (Draw 3)' : '翻 1 张 (Draw 1)';
+        const modeTxt = this.statsMode === 3 ? '抽 3 张 (Draw 3)' : '抽 1 张 (Draw 1)';
         this.askConfirm(
-          '确认重置统计数据？',
-          `将永久清空【${modeName}】的全部 17 项战绩记录，且无法撤销。`,
-          '确认清空',
+          '确认重置统计？',
+          `将永久清空【${modeTxt}】的全部 17 项统计数据，无法撤销。`,
+          '确认重置',
           () => {
             storage.resetStats(this.statsMode);
-            this.renderStats();
-            this.showToast(`已重置 ${modeName} 统计数据`);
+            this.renderStatsModal();
+            this.showToast(`已重置 ${modeTxt} 统计`);
           }
         );
       });
 
-      // ---- Settings Modal ----
-      this._bindSettingsControls();
+      // Settings Controls
+      this._bindSettingsEvents();
 
-      // ---- Monetization Simulator Modal ----
-      this._bindMonetizationSimControls();
+      // IAA Simulator Controls
+      this._bindIaaSimEvents();
 
-      // ---- Board Pointer Interaction (Single-Pointer Lock) ----
-      this.boardStage.addEventListener('pointerdown', (e) => this._onBoardPointerDown(e));
-      window.addEventListener('pointermove', (e) => this._onBoardPointerMove(e));
-      window.addEventListener('pointerup', (e) => this._onBoardPointerUp(e));
-      window.addEventListener('pointercancel', (e) => this._onBoardPointerUp(e));
+      // Board Pointer Interaction (Single-Pointer Lock + 4.42% Deadzone + ±40° Velocity Tilt)
+      this.boardStage.addEventListener('pointerdown', (e) => this._onPointerDown(e));
+      window.addEventListener('pointermove', (e) => this._onPointerMove(e));
+      window.addEventListener('pointerup', (e) => this._onPointerUp(e));
+      window.addEventListener('pointercancel', (e) => this._onPointerUp(e));
     }
 
-    _bindSettingsControls() {
+    _runAction(action) {
+      haptics.trigger('Selection', `action_${action}`);
+      sound.play('ui_click');
+      switch (action) {
+        case 'settings': this.renderSettingsModal(); this.openDialog('dlg-settings'); break;
+        case 'daily': this.renderDailyModal(); this.openDialog('dlg-daily'); break;
+        case 'newgame': this.openDialog('dlg-newgame'); break;
+        case 'hint': this.triggerHint(); break;
+        case 'undo': this.triggerUndo(); break;
+        case 'wand': this.triggerMagicWand(); break;
+        case 'shuffle': this.triggerBoostShuffle(); break;
+        case 'themes': this.renderThemesModal(); this.openDialog('dlg-themes'); break;
+        case 'puzzle': this.renderPuzzleModal(); this.openDialog('dlg-puzzle'); break;
+        case 'stats': this.renderStatsModal(); this.openDialog('dlg-stats'); break;
+        case 'iaa': this.renderIaaModal(); this.openDialog('dlg-iaa'); break;
+      }
+    }
+
+    _bindSettingsEvents() {
       const s = () => storage.state.settings;
 
       $('set-draw3').addEventListener('change', (e) => {
         s().drawCount = e.target.checked ? 3 : 1;
         storage.save();
-        if (!this.viewGame.hidden && this.engine.moves > 0) {
-          this.showToast('翻牌张数设置将在下一局生效');
-        } else if (!this.viewGame.hidden) {
-          this.replayCurrentGame();
-        }
+        if (this.engine.moves > 0) this.showToast('抽牌张数将在下一局生效');
+        else this.replayCurrentGame({ skipDealAnim: true });
+      });
+
+      $('set-d1-show3').addEventListener('change', (e) => {
+        s().draw1Show3Waste = e.target.checked;
+        storage.save();
+        this.renderBoard();
       });
 
       document.querySelectorAll('[data-scoremode]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const mode = btn.dataset.scoremode;
-          s().scoreMode = mode;
+          s().scoreMode = btn.dataset.scoremode;
           storage.save();
-          this.renderSettings();
-          if (!this.viewGame.hidden && this.engine.moves > 0) {
-            this.showToast('新计分模式将在下一局生效');
-          } else if (!this.viewGame.hidden) {
-            this.replayCurrentGame();
-          }
+          this.renderSettingsModal();
+          if (this.engine.moves > 0) this.showToast('新计分模式将在下一局生效');
+          else this.replayCurrentGame({ skipDealAnim: true });
         });
       });
 
       $('btn-reset-vegas-cum').addEventListener('click', () => {
-        this.askConfirm(
-          '重置维加斯累计分？',
-          '此操作将把您的维加斯累计余额清零重置为 $0，无法撤销。',
-          '确认重置',
-          () => {
-            storage.resetVegasCumulative();
-            this.renderSettings();
-            this.showToast('维加斯累计余额已重置为 $0');
-          }
-        );
+        this.askConfirm('重置维加斯累计分？', '确定将维加斯累计余额清零至 $0 吗？', '确认重置', () => {
+          storage.resetVegasCumulative();
+          this.renderSettingsModal();
+          this.showToast('维加斯累计分已清零');
+        });
       });
 
-      $('set-bigfont').addEventListener('change', (e) => {
-        s().cardFace = e.target.checked ? 'bigfont' : 'classic';
+      $('set-xlarge').addEventListener('change', (e) => {
+        s().cardFace = e.target.checked ? 'xlarge' : 'standard';
         storage.save();
-        this._applyAllSettingsToDOM();
-        if (!this.viewGame.hidden) this.renderBoard();
+        this._applyThemeAndSettings();
+        this.renderBoard();
       });
 
       $('set-lefthand').addEventListener('change', (e) => {
         s().leftHand = e.target.checked;
         storage.save();
-        this._applyAllSettingsToDOM();
-        if (!this.viewGame.hidden) this.renderBoard();
+        this._applyThemeAndSettings();
+        this.renderBoard();
       });
 
-      $('set-quickplay').addEventListener('change', (e) => { s().quickPlay = e.target.checked; storage.save(); });
-      $('set-autocollect').addEventListener('change', (e) => {
-        s().autoCollect = e.target.checked ? 'auto' : 'manual';
-        storage.save();
-        this._checkAutoCompleteBanner();
-      });
-      $('set-autoshrink').addEventListener('change', (e) => {
-        s().autoShrink = e.target.checked;
-        storage.save();
-        if (!this.viewGame.hidden) this.renderBoard();
-      });
-      $('set-autohints').addEventListener('change', (e) => { s().autoHints = e.target.checked; storage.save(); this._resetAutoHintTimer(); });
-      $('set-jokerbtn').addEventListener('change', (e) => {
-        s().showJokerBtn = e.target.checked;
-        storage.save();
-        this._applyAllSettingsToDOM();
-      });
-      $('set-showtimer').addEventListener('change', (e) => {
-        s().showTimer = e.target.checked;
-        storage.save();
-        this._applyAllSettingsToDOM();
-      });
-      $('set-sound').addEventListener('change', (e) => {
-        s().sound = e.target.checked;
-        sound.setEnabled(s().sound);
-        storage.save();
-      });
+      $('set-quickplay').addEventListener('change', (e) => { s().quickPlay = e.target.checked; storage.save(); this._checkAutoCompleteButton(); });
+      $('set-showtimer').addEventListener('change', (e) => { s().showTimer = e.target.checked; storage.save(); this._applyThemeAndSettings(); });
+      $('set-victoryanim').addEventListener('change', (e) => { s().victoryAnim = e.target.checked; storage.save(); });
+      $('set-sound').addEventListener('change', (e) => { s().sound = e.target.checked; sound.setEnabled(s().sound); storage.save(); });
       $('set-haptics').addEventListener('change', (e) => {
         s().haptics = e.target.checked;
         haptics.setEnabled(s().haptics);
         storage.save();
-        if (s().haptics) haptics.trigger('light', 'settings_toggle');
+        if (s().haptics) haptics.trigger('ImpactMedium', 'settings_haptics_on');
       });
 
-      $('btn-open-monetization-from-settings').addEventListener('click', () => {
-        this.closeDialog('dlg-settings');
-        this.renderMonetizationModal();
-        this.openDialog('dlg-monetization');
-      });
+      $('btn-set-themes').addEventListener('click', () => { this.closeDialog('dlg-settings'); this.renderThemesModal(); this.openDialog('dlg-themes'); });
+      $('btn-set-stats').addEventListener('click', () => { this.closeDialog('dlg-settings'); this.renderStatsModal(); this.openDialog('dlg-stats'); });
+      $('btn-set-iaa').addEventListener('click', () => { this.closeDialog('dlg-settings'); this.renderIaaModal(); this.openDialog('dlg-iaa'); });
     }
 
-    _bindMonetizationSimControls() {
-      $('btn-mon-toggle-noads').addEventListener('click', () => {
-        const next = !storage.state.monetization.removeAds;
-        monetization.setRemoveAds(next);
-        this.updateBannerVisibility();
-        this.renderMonetizationModal();
-        this.renderHome();
-      });
-      $('btn-mon-add-progress').addEventListener('click', () => {
-        monetization.simulateAddProgress(3, 600);
-        this.updateBannerVisibility();
-        this.renderMonetizationModal();
-      });
-      $('btn-mon-try-inter').addEventListener('click', () => {
-        const g1 = monetization.triggerVictoryGate1();
-        const g2 = monetization.triggerVictoryGate2('game_nextdeal');
-        this.showToast(`Gate1: ${g1.allowed ? '播放' : '拦截'} | Gate2: ${g2.allowed ? '补展' : '冷却放行'}`);
-        this.renderMonetizationModal();
-      });
-      $('btn-mon-try-reward').addEventListener('click', () => {
-        this.closeDialog('dlg-monetization');
-        this.playRewardedVideo('sim_reward_test', '测试激励视频 (验证刷新 60s 冷却)', () => {
-          this.renderMonetizationModal();
-          this.openDialog('dlg-monetization');
+    _bindIaaSimEvents() {
+      document.querySelectorAll('[data-banner-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          storage.state.settings.bannerTierOverride = btn.dataset.bannerMode;
+          storage.save();
+          if (btn.dataset.bannerMode === 'small' || btn.dataset.bannerMode === 'large') {
+            if (!iaa.bannerVisiblePrefetched) iaa.fastForwardSeconds(12);
+          }
+          this.updateBannerLayout();
+          this.renderBoard();
+          this.renderIaaModal();
         });
       });
-      $('btn-mon-coin-iap').addEventListener('click', () => {
-        monetization.simulateCoinIap();
-        this.renderHome();
-        this.renderMonetizationModal();
+
+      $('btn-iaa-ff10').addEventListener('click', () => {
+        iaa.fastForwardSeconds(15);
+        this.updateBannerLayout();
+        this.renderBoard();
+        this.renderIaaModal();
       });
-      $('btn-mon-bg60').addEventListener('click', () => {
-        monetization.simulateBackgroundElapsed(65);
-        this.renderMonetizationModal();
+      $('btn-iaa-ff120').addEventListener('click', () => {
+        iaa.fastForwardSeconds(120);
+        this.updateBannerLayout();
+        this.renderBoard();
+        this.renderIaaModal();
       });
-      $('btn-mon-cold').addEventListener('click', () => {
-        monetization.simulateColdStart();
-        this.renderMonetizationModal();
+      $('btn-iaa-test-inter').addEventListener('click', () => {
+        const res = iaa.tryInterstitial('game_new');
+        this.showToast(`${res.allowed ? '✅ 展示插屏' : '⛔ 拦截'}：${res.reason}`);
+        this.renderIaaModal();
       });
-      $('btn-mon-midnight').addEventListener('click', () => {
-        monetization.simulateMidnightRollover();
-        this.renderMonetizationModal();
+      $('btn-iaa-test-rv').addEventListener('click', () => {
+        this.closeDialog('dlg-iaa');
+        this.playRewardedVideo('rv_magic_wand', '激励视频模拟 (+1 魔棒)', () => {
+          storage.grantWandFromRV(1);
+          this.updateHUD();
+          this.renderIaaModal();
+          this.openDialog('dlg-iaa');
+        });
+      });
+      $('btn-iaa-sim-kill-win').addEventListener('click', () => {
+        iaa.simulateForceKillReload('after_win');
+        this.showToast('⚡ 已触发【赢后强杀规避广告】持久化计数 +1');
+        this.renderIaaModal();
+      });
+      $('btn-iaa-sim-kill-ad').addEventListener('click', () => {
+        iaa.simulateForceKillReload('during_ad');
+        this.showToast('⚡ 已触发【广告期强杀】持久化计数 +1');
+        this.renderIaaModal();
       });
     }
 
-    _startTimers() {
-      // 1-second gameplay timer + totalPlaySeconds tracker
-      this.gameTimerInterval = setInterval(() => {
+    _startMainTick() {
+      setInterval(() => {
         const anyModalOpen = !!document.querySelector('dialog[open]');
         if (!document.hidden) {
           storage.state.totalPlaySeconds += 1;
+          iaa.tickPrefetch();
         }
-        if (!this.viewGame.hidden && !anyModalOpen && !document.hidden && this.engine.timerStarted && !this.engine.won) {
-          this.engine.elapsedSec += 1;
+        if (!anyModalOpen && !document.hidden && this.engine.timerStarted && !this.engine.won) {
+          const decayed = this.engine.tickSecond();
           $('hud-time').textContent = fmtTime(this.engine.elapsedSec);
+          if (decayed) {
+            // Silent Standard -2 score decay every 10s (VFX Spec 6.1)
+            this.updateHUD(false);
+            this._saveSnapshot();
+          }
         }
-        if ($('dlg-monetization').open) {
-          $('mon-cooldown-val').textContent = `${monetization.getCooldownRemainingSec()}s`;
+        if ($('dlg-iaa').open) {
+          this.renderIaaModal();
         }
       }, 1000);
     }
 
-    _applyAllSettingsToDOM() {
+    _applyThemeAndSettings() {
       const s = storage.state.settings;
       sound.setEnabled(s.sound);
       haptics.setEnabled(s.haptics);
 
-      this.shell.dataset.face = s.cardFace;
-      this.shell.dataset.lefthand = String(!!s.leftHand);
-
-      const bg = CFG.BACKGROUNDS.find((b) => b.id === s.bgId) || CFG.BACKGROUNDS[0];
-      $('table-bg-img').src = bg.src;
-      document.documentElement.style.setProperty('--table-primary', bg.centerColor);
-      document.documentElement.style.setProperty('--hud-header', bg.topColor);
-      document.documentElement.style.setProperty('--bottom-bar', bg.bottomColor);
-
-      // Ambient sakura petals for animated theme
-      const sakuraLayer = $('sakura-layer');
-      sakuraLayer.innerHTML = '';
-      if (bg.animatedPetals) {
-        for (let i = 0; i < 8; i++) {
-          const p = document.createElement('span');
-          p.className = 'sakura-petal';
-          p.style.left = `${(i % 2 === 0 ? 4 + i * 3 : 82 + (i % 4) * 4)}%`;
-          p.style.animationDelay = `${(i * 0.95).toFixed(2)}s`;
-          sakuraLayer.appendChild(p);
-        }
-      }
-
+      this.root.dataset.face = s.cardFace;
+      this.root.dataset.lefthand = String(!!s.leftHand);
       $('hud-time-wrap').style.display = s.showTimer ? '' : 'none';
-      $('btn-game-joker').style.display = s.showJokerBtn ? '' : 'none';
-      this.updateBannerVisibility();
+
+      const theme = CFG.TABLE_THEMES.find((t) => t.id === s.themeId) || CFG.TABLE_THEMES[0];
+      this.root.dataset.polarity = theme.polarityFlip ? 'flip' : 'normal';
+      this.root.style.setProperty('--daily-overlay-color', theme.dailyOverlay || 'rgba(0, 0, 0, 0.25)');
+      this._renderBaizeBg();
     }
 
-    updateBannerVisibility() {
-      const evalRes = monetization.evaluateBanner();
-      if (storage.state.monetization.removeAds) {
-        this.shell.dataset.banner = 'removed';
-        $('home-noads-tag').textContent = '已去广告';
-      } else if (evalRes.visible) {
-        this.shell.dataset.banner = 'active';
-        $('banner-status-text').textContent = 'Banner 激活中 · 50dp 底部安全隔离';
-        $('home-noads-tag').textContent = 'AD门控';
+    _renderBaizeBg() {
+      const s = storage.state.settings;
+      const theme = CFG.TABLE_THEMES.find((t) => t.id === s.themeId) || CFG.TABLE_THEMES[0];
+      const photoEl = $('custom-photo-img');
+      if (theme.id === 'light_paper_custom' && storage.state.customPhotoDataUrl) {
+        photoEl.src = storage.state.customPhotoDataUrl;
+        photoEl.hidden = false;
       } else {
-        this.shell.dataset.banner = 'protected';
-        $('banner-status-text').textContent = `新手保护中 (${storage.state.totalWins}/1胜 · ${Math.floor(storage.state.totalPlaySeconds)}/300s)`;
-        $('home-noads-tag').textContent = 'AD门控';
+        photoEl.hidden = true;
       }
-      if (!this.viewGame.hidden) {
-        requestAnimationFrame(() => this.renderBoard());
+      this.baize.render(theme);
+    }
+
+    _syncDailyDarken() {
+      this.root.dataset.daily = this.engine.dealType === 'daily' ? 'true' : 'false';
+    }
+
+    updateBannerLayout() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const isLandscape = vw >= 900 && vw > vh;
+      this.root.dataset.layout = isLandscape ? 'landscape' : 'portrait';
+
+      const bState = iaa.evaluateBanner(vw);
+      this.root.dataset.bannerTier = bState.tier;
+      this.root.dataset.bannerDesignPx = String(bState.designPx);
+
+      // Compute exact proportional CSS height (exact 70px / 140px at 1080px+ reference; 0px when hidden/unprefetched)
+      let cssPx = 0;
+      if (bState.tier === 'small') {
+        cssPx = vw >= 1080 ? 70 : Math.max(46, Math.round(70 * (vw / 1080)));
+      } else if (bState.tier === 'large') {
+        cssPx = vw >= 1080 ? 140 : Math.max(82, Math.round(140 * (vw / 1080)));
       }
+      this.root.style.setProperty('--banner-h', `${cssPx}px`);
+      $('banner-tier-tag').textContent = `IAA BANNER · ${bState.designPx}px`;
+      $('banner-status-text').textContent = bState.reason;
     }
 
-    // ==================== VIEWS SWITCHING ====================
-    showHomeView() {
-      this.cascade.stop(false);
-      this.viewGame.hidden = true;
-      this.viewHome.hidden = false;
-      this.shell.dataset.view = 'home';
-      this.renderHome();
-    }
-
-    showGameView() {
-      this.viewHome.hidden = true;
-      this.viewGame.hidden = false;
-      this.shell.dataset.view = 'game';
-      this.renderBoard();
-    }
-
-    // ==================== HOME LOBBY RENDERING ====================
-    renderHome() {
-      const st = storage.state;
-      $('home-coins-val').textContent = String(st.coins);
-      $('home-jokers-val').textContent = String(st.jokers);
-      $('home-level-badge').textContent = `Lv.${st.level}`;
-
-      const snap = storage.loadSnapshot();
-      $('btn-home-play').textContent = (snap && !snap.won)
-        ? `继续当前牌局 (${snap.moves || 0} 步)`
-        : (st.firstDealPlayed ? '开始新活局 (Winning Deal)' : '⚡ 开始破冰首局 (3秒收 A♣)');
-
-      // Daily Challenge summary
-      const today = todayIso();
-      const ym = today.slice(0, 7);
-      const monthWins = Object.keys(st.daily.completedDates).filter((d) => d.startsWith(ym + '-')).length;
-      $('home-daily-date').textContent = today;
-      $('home-daily-count').textContent = String(monthWins);
-      document.querySelectorAll('.trophy-mini').forEach((el) => {
-        const tier = parseInt(el.dataset.tier, 10);
-        const key = `${ym}:${tier}`;
-        el.classList.toggle('is-earned', !!st.daily.claimedTrophies[key]);
-      });
-
-      // 3-Act Puzzle summary
-      const activeAct = CFG.PUZZLE_ACTS.find((a) => a.act === st.puzzle.activeAct) || CFG.PUZZLE_ACTS[0];
-      const unlockedLen = (st.puzzle.unlocked[activeAct.act] || []).length;
-      $('home-puzzle-thumb').src = activeAct.art;
-      $('home-puzzle-title').textContent = `${activeAct.title} (${activeAct.grid}×${activeAct.grid})`;
-      $('home-puzzle-sub').textContent = `已揭晓 ${unlockedLen} / ${activeAct.totalPieces} 块 · 集齐领 +${activeAct.rewardCoins}币`;
-      $('home-puzzle-bar').style.width = `${Math.round((unlockedLen / activeAct.totalPieces) * 100)}%`;
-
-      // 7-Color Streak Gift Box Ladder strip
-      const sb = st.streakBox;
-      $('home-streak-sub').textContent = sb.unclaimedTiers.length > 0
-        ? `当前连胜 ${sb.streakCount}/7 · 有 ${sb.unclaimedTiers.length} 个礼盒待弹盖开启！`
-        : `当前连胜 ${sb.streakCount} / 7 · 每胜 1 局解锁对应 3D 礼盒`;
-      const strip = $('home-streak-boxes');
-      strip.innerHTML = '';
-      CFG.STREAK_BOXES.forEach((box) => {
-        const isReady = sb.unclaimedTiers.includes(box.tier);
-        const isClaimed = sb.claimedTiers.includes(box.tier);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `streak-mini-item${isReady ? ' is-ready' : ''}${isClaimed ? ' is-claimed' : ''}`;
-        btn.innerHTML = `
-          <div class="streak-mini-stack">
-            <img class="sm-base" src="${box.base}" alt="" width="30" height="30">
-            <img class="sm-lid" src="${box.lid}" alt="" width="28" height="28">
-          </div>
-          <span>${isClaimed ? '✓' : (isReady ? '开!' : `${box.tier}胜`)}</span>
-        `;
-        btn.addEventListener('click', () => {
-          this.giftSelectedTier = box.tier;
-          this.renderGiftModal();
-          this.openDialog('dlg-gift');
-        });
-        strip.appendChild(btn);
-      });
-    }
-
-    // ==================== GAME START / REPLAY ====================
-    startNewGame(kind = 'auto') {
+    // ==================== GAME START / DEAL CHOREOGRAPHY ====================
+    startNewGame(kind = 'auto', opts = {}) {
+      this._clearHintVisuals();
       this.cascade.stop(false);
       this.isAutoCompleting = false;
+      this.isShuffling = false;
       this.boardLocked = false;
-      this.deadlockPromptShownForMoves = -1;
-      this.colShrunk = [false, false, false, false, false, false, false];
+      this.deadlockCheckedMoves = -1;
+      clearTimeout(this.deadlockTimer);
 
       const s = storage.state.settings;
       let deal;
@@ -828,26 +714,35 @@ window.SolitaireApp = window.SolitaireApp || {};
         drawCount: s.drawCount,
         scoreMode: s.scoreMode,
         dealType,
+        isReplay: false,
       });
 
-      sound.play('shuffle');
-      haptics.trigger('light', 'deal_cards');
-      this._saveCurrentSnapshot();
-      this.showGameView();
-      this._resetAutoHintTimer();
+      iaa.recordBehavior('newGames');
+      this._syncDailyDarken();
+      this._saveSnapshot();
+      this.updateBannerLayout();
+      this._renderBaizeBg();
+
+      if (opts.skipDealAnim) {
+        this.renderBoard();
+      } else {
+        this._playDealChoreography();
+      }
 
       if (dealType === 'icebreaker') {
-        this.showToast('⚡ 破冰首局：轻点第 2 列 A♣ 即可秒收！', 2800);
+        this.showToast('⚡ 破冰牌局：轻点第 2 列 A♣ 即可秒收！');
       } else if (dealType === 'deadlock_demo') {
-        setTimeout(() => this._checkDeadlockAndPrompt(true), 450);
+        setTimeout(() => this._scheduleDeadlockCheck(true), 220);
       }
     }
 
     startDailyChallenge(dateStr) {
+      this._clearHintVisuals();
       this.cascade.stop(false);
       this.isAutoCompleting = false;
       this.boardLocked = false;
-      this.deadlockPromptShownForMoves = -1;
+      this.deadlockCheckedMoves = -1;
+
       const s = storage.state.settings;
       const deal = DEALS.getDailyChallengeDeal(dateStr);
       this.engine.startDeal({
@@ -856,23 +751,25 @@ window.SolitaireApp = window.SolitaireApp || {};
         scoreMode: 'standard',
         dealType: 'daily',
         dailyDate: dateStr,
+        isReplay: false,
       });
-      sound.play('shuffle');
-      haptics.trigger('light', 'deal_cards');
-      this._saveCurrentSnapshot();
-      this.showGameView();
-      this.showToast(`📅 每日挑战 ${dateStr} 牌局已发牌`);
+      iaa.recordBehavior('newGames');
+      this._syncDailyDarken();
+      this._saveSnapshot();
+      this.renderBoard();
+      this.showToast(`📅 每日挑战 ${dateStr} · 已启用桌面 #00000040 仪式感压暗`);
     }
 
-    replayCurrentGame() {
+    replayCurrentGame(opts = {}) {
       if (!this.engine.codes || this.engine.codes.length !== 52) {
-        this.startNewGame('winning');
+        this.startNewGame('winning', opts);
         return;
       }
+      this._clearHintVisuals();
       this.cascade.stop(false);
       this.isAutoCompleting = false;
       this.boardLocked = false;
-      this.deadlockPromptShownForMoves = -1;
+      this.deadlockCheckedMoves = -1;
       const s = storage.state.settings;
       this.engine.startDeal({
         deal: { dealId: this.engine.dealId, codes: [...this.engine.codes] },
@@ -880,40 +777,105 @@ window.SolitaireApp = window.SolitaireApp || {};
         scoreMode: s.scoreMode,
         dealType: this.engine.dealType,
         dailyDate: this.engine.dailyDate,
+        isReplay: true,
       });
-      sound.play('shuffle');
-      this._saveCurrentSnapshot();
-      this.renderBoard();
-      this.showToast('🔁 已重新发牌本局');
+      iaa.recordBehavior('replays');
+      this._syncDailyDarken();
+      this._saveSnapshot();
+      if (opts.skipDealAnim) this.renderBoard();
+      else this._playDealChoreography();
     }
 
-    _saveCurrentSnapshot() {
+    /**
+     * VFX Spec Section 1.2 & 2: Opening Deal Choreography
+     * 300ms lead -> 28 cards fly (250ms, 7.5ms stagger) -> 500ms -> 7 top cards 3D Y-flip (250ms, 90ms stagger)
+     */
+    _playDealChoreography() {
+      this.boardLocked = true;
+      sound.play('card_deal');
+      haptics.trigger('Long', 'deal_cards');
+      this.renderBoard();
+
+      const stockPt = this.slotRects.stock;
+      const tabEls = Array.from(this.cardsLayer.querySelectorAll('.playing-card[data-zone="tableau"]'));
+      tabEls.forEach((el, idx) => {
+        const targetLeft = el.style.left;
+        const targetTop = el.style.top;
+        el.style.transition = 'none';
+        el.style.left = `${stockPt.x}px`;
+        el.style.top = `${stockPt.y}px`;
+        el.style.opacity = '0.9';
+        const delay = CFG.DEAL_LEAD_DELAY_MS + idx * CFG.DEAL_STAGGER_MS;
+        setTimeout(() => {
+          el.style.transition = `left ${CFG.DEAL_FLIGHT_MS}ms cubic-bezier(0.22, 1, 0.36, 1), top ${CFG.DEAL_FLIGHT_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+          el.style.left = targetLeft;
+          el.style.top = targetTop;
+          el.style.opacity = '1';
+        }, delay);
+      });
+
+      // Top 7 cards 3D Y-axis flip stagger (500ms after deal starts)
+      setTimeout(() => {
+        for (let c = 0; c < 7; c++) {
+          const topIdx = this.engine.tableau[c].length - 1;
+          const topEl = this.cardsLayer.querySelector(`.playing-card[data-zone="tableau"][data-index="${c}"][data-card-index="${topIdx}"]`);
+          if (topEl) {
+            setTimeout(() => {
+              topEl.classList.add('is-flipping-3d');
+              sound.play('card_flip');
+              haptics.trigger('Selection', 'deal_top_flip');
+            }, c * CFG.DEAL_TOP_FLIP_STAGGER_MS);
+          }
+        }
+      }, CFG.DEAL_TOP_FLIP_DELAY_MS);
+
+      setTimeout(() => {
+        this.boardLocked = false;
+      }, CFG.DEAL_TOP_FLIP_DELAY_MS + 6 * CFG.DEAL_TOP_FLIP_STAGGER_MS + CFG.FLIP_3D_DURATION_MS);
+    }
+
+    _saveSnapshot() {
       if (this.engine.codes && this.engine.codes.length === 52) {
         storage.saveSnapshot(this.engine.exportSnapshot());
       }
     }
 
-    // ==================== BOARD LAYOUT & RENDERING ====================
+    // ==================== DUAL-REFERENCE BOARD GEOMETRY & LINEAR COMPRESSION ====================
     computeLayout() {
       const stageW = this.boardStage.clientWidth || 375;
       const stageH = this.boardStage.clientHeight || 600;
-      const marginH = Math.max(5, Math.round(stageW * 0.014));
-      const gapH = Math.max(4, Math.round(stageW * 0.011));
-      const cardW = Math.floor((stageW - 2 * marginH - 6 * gapH) / 7);
-      const cardH = Math.round(cardW * 1.50); // Strict 2:3 ratio (Spec 5.1)
-      const radius = Math.max(4, Math.round(cardW * 0.0625));
-      const topY = 10;
-      const tableauY = topY + cardH + Math.max(14, Math.round(cardH * 0.28));
+      const isLandscape = this.root.dataset.layout === 'landscape';
 
-      this.layout = { stageW, stageH, marginH, gapH, cardW, cardH, radius, topY, tableauY };
-      this.shell.style.setProperty('--card-w', `${cardW}px`);
-      this.shell.style.setProperty('--card-h', `${cardH}px`);
-      this.shell.style.setProperty('--card-radius', `${radius}px`);
+      // Spec 2.1: Portrait 1080x1920 (side 20px, top 15px); Landscape 2560x1440 (side rails already outside boardStage, top 15px)
+      const marginH = isLandscape
+        ? Math.max(10, Math.round(stageW * 0.02))
+        : Math.max(6, Math.round(stageW * (20 / 1080)));
+      const gapH = Math.max(4, Math.round(stageW * (isLandscape ? 0.018 : 0.013)));
 
-      const colX = (c) => marginH + c * (cardW + gapH);
+      // Strict 160 : 228 (1 : 1.425) aspect ratio, also capped so 7 columns + top row fit tall/wide viewports cleanly
+      const maxCardWByWidth = Math.floor((stageW - 2 * marginH - 6 * gapH) / 7);
+      const maxCardHByHeight = Math.floor((stageH - 48) / (isLandscape ? 3.55 : 4.2));
+      const maxCardWByHeight = Math.floor(maxCardHByHeight / CFG.CARD_ASPECT);
+      const cardW = Math.max(36, Math.min(maxCardWByWidth, maxCardWByHeight));
+      const cardH = Math.round(cardW * CFG.CARD_ASPECT); // Exact 1 : 1.425!
+      const radius = Math.max(3, Math.round(cardW * CFG.CARD_RADIUS_RATIO)); // Exact 5% (8px at 160px)
+
+      // Center the 7-column grid horizontally inside boardStage
+      const gridTotalW = 7 * cardW + 6 * gapH;
+      const startX = Math.floor((stageW - gridTotalW) / 2);
+      const topY = Math.max(8, Math.round(stageH * (15 / (isLandscape ? 1440 : 1920))));
+      const tableauY = topY + cardH + Math.max(12, Math.round(cardH * (isLandscape ? 0.16 : 0.22)));
+
+      this.layout = { isLandscape, stageW, stageH, marginH: startX, gapH, cardW, cardH, radius, topY, tableauY };
+      this.root.style.setProperty('--card-w', `${cardW}px`);
+      this.root.style.setProperty('--card-h', `${cardH}px`);
+      this.root.style.setProperty('--card-radius', `${radius}px`);
+      this.root.style.setProperty('--shake-amp', `${(cardW * CFG.SHAKE_AMPLITUDE_RATIO).toFixed(2)}px`);
+
+      const colX = (c) => startX + c * (cardW + gapH);
       const isLeft = !!storage.state.settings.leftHand;
 
-      // Spec 5.1: Left-Hand Mode mirrors Top Row ONLY (Stock+Waste left, 4xFoundation right)
+      // Spec 4.2 & 5.1: Left-Hand Mode mirrors top row ONLY (never flips card faces/text!)
       const fCols = isLeft ? [3, 4, 5, 6] : [0, 1, 2, 3];
       const stockCol = isLeft ? 0 : 6;
       const wasteCol = isLeft ? 1 : 5;
@@ -926,14 +888,55 @@ window.SolitaireApp = window.SolitaireApp || {};
       };
     }
 
+    /**
+     * Exact Spec Section 5.1 Linear Dynamic Stack Compression Formula:
+     *  - Face-down fixed: 5.70% of cardH (0.13 / 2.28)
+     *  - Face-up linear over Count ∈ [0, 18]: t = clamp01(1 - Count / 18)
+     *      Portrait:  13.16% -> 8.77% of cardH
+     *      Landscape:  8.77% -> 6.58% of cardH
+     */
+    computeTableauColumnYs(colIdx) {
+      const col = this.engine.tableau[colIdx];
+      const { cardH, stageH, tableauY, isLandscape } = this.layout;
+      const count = col.length;
+      const t = Math.max(0, Math.min(1, 1 - count / CFG.COMPRESSION_MAX_COUNT));
+
+      const downOffset = cardH * CFG.FACE_DOWN_OFFSET_RATIO; // Exact 5.70%
+      const minUpRatio = isLandscape ? CFG.LANDSCAPE_UP_MIN_RATIO : CFG.PORTRAIT_UP_MIN_RATIO;
+      const maxUpRatio = isLandscape ? CFG.LANDSCAPE_UP_MAX_RATIO : CFG.PORTRAIT_UP_MAX_RATIO;
+      let upOffset = cardH * (minUpRatio + (maxUpRatio - minUpRatio) * t);
+
+      // Gentle overflow safety clamp ONLY if column bottom would clip past bottom assist dock
+      const reserveBot = isLandscape ? 16 : 44;
+      const availH = stageH - tableauY - reserveBot;
+      let downCount = 0;
+      let upCount = 0;
+      for (let i = 0; i < count - 1; i++) {
+        if (col[i].faceUp) upCount++; else downCount++;
+      }
+      const totalH = downCount * downOffset + upCount * upOffset + cardH;
+      if (totalH > availH && upCount > 0) {
+        const safeUp = (availH - cardH - downCount * downOffset) / upCount;
+        upOffset = Math.max(cardH * 0.062, Math.min(upOffset, safeUp));
+      }
+
+      const ys = [];
+      let y = tableauY;
+      for (let i = 0; i < count; i++) {
+        ys.push(y);
+        y += col[i].faceUp ? upOffset : downOffset;
+      }
+      return { ys, upOffset, downOffset, upRatio: upOffset / cardH, downRatio: downOffset / cardH };
+    }
+
     _getBackSrc() {
       const back = CFG.CARD_BACKS.find((b) => b.id === storage.state.settings.backId) || CFG.CARD_BACKS[0];
       return back.src;
     }
 
-    _createCardElement(card, opts = {}) {
+    _createCardEl(card, opts = {}) {
       const el = document.createElement('div');
-      el.className = 'playing-card';
+      el.className = `playing-card${opts.extremeCompressed ? ' is-compressed-extreme' : ''}`;
       el.dataset.cardId = card.id;
       if (opts.zone) el.dataset.zone = opts.zone;
       if (opts.index !== undefined) el.dataset.index = String(opts.index);
@@ -946,14 +949,14 @@ window.SolitaireApp = window.SolitaireApp || {};
         const img = document.createElement('img');
         img.src = this._getBackSrc();
         img.alt = '纸牌背面';
-        img.width = 240;
-        img.height = 360;
+        img.width = 320;
+        img.height = 456;
         img.draggable = false;
         backDiv.appendChild(img);
         el.appendChild(backDiv);
       } else {
         const face = document.createElement('div');
-        face.className = `card-face-up ${card.color}${card.jokerRescued ? ' joker-blessed' : ''}`;
+        face.className = `card-face-up ${card.color}${card.wandExtracted ? ' wand-blessed' : ''}`;
 
         const topBar = document.createElement('div');
         topBar.className = 'card-top-bar';
@@ -963,10 +966,9 @@ window.SolitaireApp = window.SolitaireApp || {};
         const center = document.createElement('div');
         center.className = 'card-center-art';
         if (card.rank >= 11) {
-          const artKey = `${card.color}_${card.rank}`;
           const img = document.createElement('img');
           img.className = 'card-court-img';
-          img.src = CFG.COURT_ART[artKey];
+          img.src = CFG.COURT_ART[`${card.color}_${card.rank}`];
           img.alt = `${card.label}${card.symbol}`;
           img.width = 200;
           img.height = 260;
@@ -991,67 +993,11 @@ window.SolitaireApp = window.SolitaireApp || {};
       return el;
     }
 
-    _computeTableauCardYs(colIdx) {
-      const col = this.engine.tableau[colIdx];
-      const { cardH, stageH, tableauY } = this.layout;
-      const baseDown = Math.max(8, Math.round(cardH * 0.149));
-      const baseUp = Math.max(18, Math.round(cardH * 0.34));
-      const availH = stageH - tableauY - 12;
-
-      let downCount = 0;
-      let upCount = 0;
-      for (let i = 0; i < col.length - 1; i++) {
-        if (col[i].faceUp) upCount++; else downCount++;
-      }
-      const unshrunkH = downCount * baseDown + upCount * baseUp + cardH;
-
-      const autoShrink = !!storage.state.settings.autoShrink;
-      if (autoShrink && unshrunkH > availH) {
-        if (this.reboundTimers[colIdx]) {
-          clearTimeout(this.reboundTimers[colIdx]);
-          this.reboundTimers[colIdx] = null;
-        }
-        this.colShrunk[colIdx] = true;
-      } else if (this.colShrunk[colIdx] && unshrunkH + 2 * baseUp <= availH) {
-        // Spec 5.1 & VFX 2.2: 260ms delayed smooth rebound after 2 spacing units of headroom freed
-        if (!this.reboundTimers[colIdx]) {
-          this.reboundTimers[colIdx] = setTimeout(() => {
-            this.colShrunk[colIdx] = false;
-            this.reboundTimers[colIdx] = null;
-            if (!this.viewGame.hidden) this.renderBoard();
-          }, CFG.SHRINK_REBOUND_DELAY_MS);
-        }
-      } else if (!autoShrink) {
-        this.colShrunk[colIdx] = false;
-      }
-
-      let curDown = baseDown;
-      let curUp = baseUp;
-      if (this.colShrunk[colIdx]) {
-        curDown = Math.max(6, Math.round(baseDown * CFG.SHRINK_RATIO));
-        curUp = Math.max(13, Math.round(baseUp * CFG.SHRINK_RATIO));
-        // Secondary clamp if extreme 13+ card stack still exceeds stage bottom
-        const shrunkH = downCount * curDown + upCount * curUp + cardH;
-        if (shrunkH > availH && upCount > 0) {
-          const maxUpTotal = Math.max(upCount * 11, availH - cardH - downCount * curDown);
-          curUp = Math.max(11, Math.floor(maxUpTotal / upCount));
-        }
-      }
-
-      const ys = [];
-      let y = tableauY;
-      for (let i = 0; i < col.length; i++) {
-        ys.push(y);
-        y += col[i].faceUp ? curUp : curDown;
-      }
-      return ys;
-    }
-
-    renderBoard() {
+    renderBoard(flippedColIdx = -1) {
       this.computeLayout();
       this.updateHUD();
 
-      // 1. Render Base Slots (Z=10)
+      // 1. Base Recessed Slots (Z=10)
       this.slotsLayer.innerHTML = '';
       const suitIcons = ['♠', '♥', '♣', '♦'];
       this.slotRects.foundations.forEach((r, idx) => {
@@ -1065,16 +1011,14 @@ window.SolitaireApp = window.SolitaireApp || {};
         this.slotsLayer.appendChild(slot);
       });
 
-      // Waste base slot
       const wSlot = document.createElement('div');
       wSlot.className = 'board-slot slot-waste';
       wSlot.style.left = `${this.slotRects.waste.x}px`;
       wSlot.style.top = `${this.slotRects.waste.y}px`;
       this.slotsLayer.appendChild(wSlot);
 
-      // Stock base slot (clickable for draw/recycle, shows Vegas block if pass limit reached)
-      const sSlot = document.createElement('div');
       const vegasBlocked = this.engine.stock.length === 0 && this.engine.waste.length > 0 && !this.engine.canRecycleStock();
+      const sSlot = document.createElement('div');
       sSlot.className = `board-slot slot-stock${vegasBlocked ? ' is-blocked' : ''}`;
       sSlot.dataset.zone = 'stock';
       sSlot.style.left = `${this.slotRects.stock.x}px`;
@@ -1083,7 +1027,6 @@ window.SolitaireApp = window.SolitaireApp || {};
       sSlot.addEventListener('click', () => this.handleStockClick());
       this.slotsLayer.appendChild(sSlot);
 
-      // 7 Tableau empty base slots
       this.slotRects.tableau.forEach((r, idx) => {
         const slot = document.createElement('div');
         slot.className = 'board-slot slot-tableau';
@@ -1095,13 +1038,12 @@ window.SolitaireApp = window.SolitaireApp || {};
         this.slotsLayer.appendChild(slot);
       });
 
-      // 2. Render Static Cards (Z=20)
+      // 2. Cards Layer (Z=20)
       this.cardsLayer.innerHTML = '';
 
-      // Stock top back card + crisp top-right remaining count badge above card layer
+      // Stock card + crisp top-right remaining count badge
       if (this.engine.stock.length > 0) {
-        const topStock = this.engine.stock[0];
-        const cardEl = this._createCardElement({ ...topStock, faceUp: false }, { zone: 'stock', index: 0 });
+        const cardEl = this._createCardEl({ ...this.engine.stock[0], faceUp: false }, { zone: 'stock', index: 0 });
         cardEl.style.left = `${this.slotRects.stock.x}px`;
         cardEl.style.top = `${this.slotRects.stock.y}px`;
         cardEl.style.cursor = 'pointer';
@@ -1109,41 +1051,39 @@ window.SolitaireApp = window.SolitaireApp || {};
         this.cardsLayer.appendChild(cardEl);
       }
       const remPasses = this.engine.getRemainingStockPasses();
-      const stockBadge = document.createElement('span');
-      stockBadge.className = 'stock-count-badge tabular-num';
-      stockBadge.style.left = `${this.slotRects.stock.x + this.layout.cardW - 14}px`;
-      stockBadge.style.top = `${this.slotRects.stock.y - 6}px`;
-      stockBadge.style.right = 'auto';
-      stockBadge.style.zIndex = '60';
-      stockBadge.textContent = this.engine.stock.length > 0
+      const badge = document.createElement('span');
+      badge.className = 'stock-count-badge tabular-num';
+      badge.style.left = `${this.slotRects.stock.x + this.layout.cardW - 15}px`;
+      badge.style.top = `${this.slotRects.stock.y - 6}px`;
+      badge.style.zIndex = '60';
+      badge.textContent = this.engine.stock.length > 0
         ? String(this.engine.stock.length)
         : (remPasses === Infinity ? '∞' : (vegasBlocked ? '0轮' : `余${remPasses}轮`));
-      this.cardsLayer.appendChild(stockBadge);
+      this.cardsLayer.appendChild(badge);
 
-      // Waste cards (fanned up to 3 in Draw 3 mode; ONLY top card is interactive!)
+      // Waste Fan (Draw 3 OR Draw 1 with draw1Show3Waste ON -> exact 18.75% cardW step; ONLY top card interactive!)
       if (this.engine.waste.length > 0) {
-        const fanVisible = this.engine.drawCount === 3
-          ? Math.min(3, Math.max(1, this.engine.wasteFanCount), this.engine.waste.length)
+        const show3Fan = this.engine.drawCount === 3 || !!storage.state.settings.draw1Show3Waste;
+        const visibleCount = show3Fan
+          ? Math.min(3, Math.max(1, this.engine.drawCount === 3 ? this.engine.wasteFanCount : 3), this.engine.waste.length)
           : 1;
-        const startIdx = this.engine.waste.length - fanVisible;
+        const startIdx = this.engine.waste.length - visibleCount;
         const isLeft = !!storage.state.settings.leftHand;
-        const fanStep = Math.round(this.layout.cardW * 0.28);
+        const fanStep = this.layout.cardW * CFG.WASTE_FAN_STEP_RATIO; // Exact 18.75% of cardW!
 
         for (let i = startIdx; i < this.engine.waste.length; i++) {
           const offsetIdx = i - startIdx;
           const isTop = i === this.engine.waste.length - 1;
-          const card = this.engine.waste[i];
-          const el = this._createCardElement(card, {
+          const el = this._createCardEl(this.engine.waste[i], {
             zone: 'waste',
             index: 0,
             cardIndex: i,
             interactive: isTop,
           });
-          // Right-hand: fan leftward from Waste slot; Left-hand: fan rightward
-          const fanShift = this.engine.drawCount === 3
-            ? (isLeft ? offsetIdx * fanStep : -(fanVisible - 1 - offsetIdx) * fanStep)
+          const fanShift = show3Fan
+            ? (isLeft ? offsetIdx * fanStep : -(visibleCount - 1 - offsetIdx) * fanStep)
             : 0;
-          el.style.left = `${this.slotRects.waste.x + fanShift}px`;
+          el.style.left = `${(this.slotRects.waste.x + fanShift).toFixed(2)}px`;
           el.style.top = `${this.slotRects.waste.y}px`;
           el.style.zIndex = String(10 + offsetIdx);
           if (!isTop) el.style.pointerEvents = 'none';
@@ -1151,14 +1091,14 @@ window.SolitaireApp = window.SolitaireApp || {};
         }
       }
 
-      // Foundations (top card + previous card for clean depth)
+      // Foundations
       this.engine.foundations.forEach((pile, fIdx) => {
         if (!pile.length) return;
         const r = this.slotRects.foundations[fIdx];
         const start = Math.max(0, pile.length - 2);
         for (let i = start; i < pile.length; i++) {
           const isTop = i === pile.length - 1;
-          const el = this._createCardElement(pile[i], {
+          const el = this._createCardEl(pile[i], {
             zone: 'foundation',
             index: fIdx,
             cardIndex: i,
@@ -1171,89 +1111,104 @@ window.SolitaireApp = window.SolitaireApp || {};
         }
       });
 
-      // 7 Tableau columns
+      // 7 Tableau Columns with Exact Linear Compression & XLarge Extreme Compression Guard
       this.engine.tableau.forEach((col, cIdx) => {
         const r = this.slotRects.tableau[cIdx];
-        const ys = this._computeTableauCardYs(cIdx);
+        const { ys, upRatio } = this.computeTableauColumnYs(cIdx);
+        const extreme = upRatio <= 0.105; // Active when compressed near 13..18 cards (8.77% portrait / 6.58% landscape)
         col.forEach((card, cardIdx) => {
-          const el = this._createCardElement(card, {
+          const isTopCard = cardIdx === col.length - 1;
+          const el = this._createCardEl(card, {
             zone: 'tableau',
             index: cIdx,
             cardIndex: cardIdx,
             interactive: card.faceUp,
+            extremeCompressed: extreme && !isTopCard,
           });
           el.style.left = `${r.x}px`;
-          el.style.top = `${ys[cardIdx]}px`;
+          el.style.top = `${ys[cardIdx].toFixed(2)}px`;
           el.style.zIndex = String(20 + cardIdx);
+          if (cIdx === flippedColIdx && isTopCard) {
+            el.classList.add('is-flipping-3d');
+          }
           this.cardsLayer.appendChild(el);
         });
       });
 
-      this._checkAutoCompleteBanner();
+      this._checkAutoCompleteButton();
     }
 
     updateHUD(popScore = false) {
       const scoreEl = $('hud-score');
       if (this.engine.scoreMode === 'standard') {
-        $('hud-score-label').textContent = '分数';
+        $('hud-score-label').textContent = '得分';
         scoreEl.textContent = String(this.engine.score);
       } else {
-        $('hud-score-label').textContent = this.engine.scoreMode === 'vegas_cumulative' ? '累计维加斯' : '维加斯';
-        const val = this.engine.score;
-        scoreEl.textContent = val < 0 ? `-$${Math.abs(val)}` : `$${val}`;
+        $('hud-score-label').textContent = this.engine.scoreMode === 'vegas_cumulative' ? '累计' : '维加斯';
+        scoreEl.textContent = this.engine.score < 0 ? `-$${Math.abs(this.engine.score)}` : `$${this.engine.score}`;
       }
       if (popScore) {
         scoreEl.classList.remove('is-pop');
         void scoreEl.offsetWidth;
         scoreEl.classList.add('is-pop');
-        setTimeout(() => scoreEl.classList.remove('is-pop'), 180);
+        setTimeout(() => scoreEl.classList.remove('is-pop'), 160);
       }
 
       $('hud-time').textContent = fmtTime(this.engine.elapsedSec);
       $('hud-moves').textContent = String(this.engine.moves);
-      $('hud-joker-count').textContent = String(storage.state.jokers);
-      $('btn-game-joker').classList.toggle('is-pulsing', !!this.engine.showJokerHint);
+      $('hud-level-val').textContent = `Lv.${storage.state.level}`;
 
-      const undoBtn = $('nav-undo');
-      undoBtn.disabled = this.engine.undoStack.length === 0 || this.isAutoCompleting;
-      undoBtn.classList.toggle('is-guided', !!this.engine.showUndoGuide);
+      const wands = storage.getTotalWands();
+      $('wand-badge').textContent = String(wands);
+      $('rail-wand-cnt').textContent = String(wands);
 
-      const modeTxt = `${this.engine.drawCount === 3 ? '翻3张' : '翻1张'} · ${
+      const undoDisabled = this.engine.undoStack.length === 0 || this.isAutoCompleting;
+      $('nav-undo').disabled = undoDisabled;
+      const railUndo = document.querySelector('.rail-btn[data-action="undo"]');
+      if (railUndo) railUndo.disabled = undoDisabled;
+
+      const modeLabel = `${this.engine.drawCount === 3 ? '抽3' : '抽1'} · ${
         this.engine.scoreMode === 'standard' ? '标准' :
         this.engine.scoreMode === 'vegas' ? '维加斯' : '维加斯累计'
-      }${this.engine.dailyDate ? ` · 日挑 ${this.engine.dailyDate}` : ''}`;
-      $('board-mode-badge').textContent = modeTxt;
+      }${this.engine.dailyDate ? ` · 日挑` : ''}`;
+      $('board-mode-pill').textContent = modeLabel;
     }
 
-    // ==================== INTERACTION: STOCK, SINGLE-POINTER TAP & 64px MAGNETIC DRAG ====================
+    // ==================== INTERACTION: 4.42% DEADZONE, ±40° TILT, ALL-TABLE NEAREST SNAP ====================
     handleStockClick() {
-      if (this.boardLocked || this.isAutoCompleting) return;
+      if (this.boardLocked || this.isAutoCompleting || this.isShuffling) return;
       this._clearHintVisuals();
       const res = this.engine.drawFromStock();
       if (!res.ok) {
         if (res.reason === 'vegas_limit_reached') {
-          sound.play('no_move');
-          haptics.trigger('heavy', 'card_not_move');
+          sound.play('card_no_moves');
+          haptics.trigger('Warning', 'vegas_pass_blocked');
           this.showToast(`🚫 ${res.message}`);
-          this._checkDeadlockAndPrompt(false);
+          this._scheduleDeadlockCheck(false);
         }
         return;
       }
-      sound.play(res.action === 'recycle' ? 'shuffle' : 'card_flip');
-      haptics.trigger('selection', 'stock_draw');
-      this._saveCurrentSnapshot();
+      if (res.action === 'recycle') {
+        sound.playShuffleSlice();
+        haptics.trigger('ImpactLight', 'stock_recycle');
+      } else {
+        sound.play('card_flip');
+        haptics.trigger('Selection', 'stock_draw');
+      }
+      this._saveSnapshot();
       this.renderBoard();
-      this._resetAutoHintTimer();
-      this._checkDeadlockAndPrompt(false);
+      this._scheduleDeadlockCheck(false);
     }
 
-    _onBoardPointerDown(e) {
-      if (this.boardLocked || this.isAutoCompleting) return;
-      // Strict Single-Pointer Lock (Spec 5.3)
+    _onPointerDown(e) {
+      if (this.boardLocked || this.isAutoCompleting || this.isShuffling) return;
       if (this.activePointerId !== null) return;
 
       const cardEl = e.target.closest('.playing-card[data-interactive="true"]');
       if (!cardEl) return;
+
+      // Immediately cancel active hint ghost on any touch (VFX Spec 3)
+      this._clearHintVisuals();
 
       const zone = cardEl.dataset.zone;
       const index = parseInt(cardEl.dataset.index, 10);
@@ -1262,12 +1217,10 @@ window.SolitaireApp = window.SolitaireApp || {};
       const moving = this.engine.getMovableCards(src);
       if (!moving || !moving.length) return;
 
-      this._clearHintVisuals();
       this.activePointerId = e.pointerId;
       const stageRect = this.boardStage.getBoundingClientRect();
       const cardRect = cardEl.getBoundingClientRect();
 
-      // Collect all DOM elements belonging to this card stack (for multi-card tableau drag)
       const stackEls = [];
       if (zone === 'tableau') {
         this.cardsLayer.querySelectorAll(`.playing-card[data-zone="tableau"][data-index="${index}"]`).forEach((el) => {
@@ -1283,7 +1236,8 @@ window.SolitaireApp = window.SolitaireApp || {};
         stackEls,
         startX: e.clientX,
         startY: e.clientY,
-        startTime: performance.now(),
+        prevX: e.clientX,
+        prevTs: performance.now(),
         anchorX: e.clientX - cardRect.left,
         anchorY: e.clientY - cardRect.top,
         originLeft: cardRect.left - stageRect.left,
@@ -1293,23 +1247,37 @@ window.SolitaireApp = window.SolitaireApp || {};
         isDragging: false,
         clones: [],
         cloneOffsetsY: [],
+        tiltDeg: 0,
       };
-      haptics.trigger('selection', 'card_pick');
+      this.maxObservedDragTiltDeg = 0;
     }
 
-    _onBoardPointerMove(e) {
+    _onPointerMove(e) {
       if (this.activePointerId === null || e.pointerId !== this.activePointerId || !this.dragState) return;
       const st = this.dragState;
-      const dx = e.clientX - st.startX;
-      const dy = e.clientY - st.startY;
-      const dist = Math.hypot(dx, dy);
+      const dist = Math.hypot(e.clientX - st.startX, e.clientY - st.startY);
+      const deadzonePx = this.layout.cardW * CFG.DRAG_DEADZONE_RATIO; // Exact 4.42% of cardW!
 
-      if (!st.isDragging && dist > CFG.TAP_MAX_DIST_PX) {
+      if (!st.isDragging && dist > deadzonePx) {
         st.isDragging = true;
         this._beginDragVisuals(st);
       }
 
       if (st.isDragging) {
+        const now = performance.now();
+        const dt = Math.max(8, now - st.prevTs);
+        const vx = (e.clientX - st.prevX) / dt; // px/ms
+        st.prevX = e.clientX;
+        st.prevTs = now;
+
+        // Horizontal velocity dynamic tilt clamped strictly to [-40°, +40°] (Spec 5.2)
+        const targetTilt = Math.max(-CFG.MAX_DRAG_TILT_DEG, Math.min(CFG.MAX_DRAG_TILT_DEG, vx * 22));
+        st.tiltDeg = st.tiltDeg * 0.55 + targetTilt * 0.45;
+        this.lastDragTiltDeg = st.tiltDeg;
+        if (Math.abs(st.tiltDeg) > this.maxObservedDragTiltDeg) {
+          this.maxObservedDragTiltDeg = Math.abs(st.tiltDeg);
+        }
+
         const x = e.clientX - st.stageLeft - st.anchorX;
         const y = e.clientY - st.stageTop - st.anchorY;
         st.curX = x;
@@ -1317,6 +1285,7 @@ window.SolitaireApp = window.SolitaireApp || {};
         st.clones.forEach((cl, i) => {
           cl.style.left = `${x}px`;
           cl.style.top = `${y + st.cloneOffsetsY[i]}px`;
+          cl.style.transform = `rotate(${st.tiltDeg.toFixed(2)}deg)`;
         });
       }
     }
@@ -1338,107 +1307,138 @@ window.SolitaireApp = window.SolitaireApp || {};
       });
     }
 
-    _onBoardPointerUp(e) {
+    _onPointerUp(e) {
       if (this.activePointerId === null || e.pointerId !== this.activePointerId || !this.dragState) return;
       const st = this.dragState;
       this.activePointerId = null;
       this.dragState = null;
 
-      const dist = Math.hypot(e.clientX - st.startX, e.clientY - st.startY);
-      const dt = performance.now() - st.startTime;
-
-      // Spec 5.3: <=3px AND <=350ms => Smart Tap!
-      if (!st.isDragging && dist <= CFG.TAP_MAX_DIST_PX && dt <= CFG.TAP_MAX_TIME_MS && storage.state.settings.quickPlay) {
-        this._handleSmartTap(st);
+      if (!st.isDragging) {
+        // Below 4.42% deadzone -> Tap-to-Move!
+        this._handleTapToMove(st);
         return;
       }
 
-      if (st.isDragging) {
-        const bestDst = this._findMagneticDropTarget(st);
-        if (bestDst) {
+      // Spec 5.2: All-table 2D squared center distance -> pick SINGLE nearest candidate pile -> validate rules!
+      const nearest = this._findSingleNearestPile(st);
+      this.lastNearestSnapTarget = nearest;
+      const lead = st.moving[0];
+      let isLegal = false;
+      if (nearest) {
+        if (nearest.zone === 'foundation') {
+          isLegal = st.moving.length === 1 && this.engine.canPlaceOnFoundation(lead, nearest.index);
+        } else if (nearest.zone === 'tableau') {
+          isLegal = this.engine.canPlaceOnTableau(lead, nearest.index);
+        }
+      }
+
+      if (isLegal) {
+        const dstPt = this._getDestinationPoint(nearest);
+        // 125ms magnetic snap with tilt settling cleanly to 0°
+        st.clones.forEach((cl, i) => {
+          cl.classList.remove('is-dragging');
+          cl.classList.add('is-snap-anim');
+          cl.style.left = `${dstPt.x}px`;
+          cl.style.top = `${dstPt.y + st.cloneOffsetsY[i]}px`;
+          cl.style.transform = 'rotate(0deg)';
+        });
+        setTimeout(() => {
           this.dragLayer.innerHTML = '';
-          this._commitMoveWithFeedback(st.src, bestDst, false);
-        } else {
-          // 180ms smooth spring return to origin
-          st.clones.forEach((cl, i) => {
-            cl.classList.remove('is-dragging');
-            cl.classList.add('is-flying');
-            cl.style.left = `${st.originLeft}px`;
-            cl.style.top = `${st.originTop + st.cloneOffsetsY[i]}px`;
-          });
-          sound.play('no_move');
-          setTimeout(() => {
-            this.dragLayer.innerHTML = '';
-            st.stackEls.forEach((orig) => { orig.style.opacity = ''; });
-          }, CFG.FLIGHT_DURATION_MS);
-        }
+          this._commitMoveWithFeedback(st.src, nearest);
+        }, CFG.SNAP_DURATION_MS);
       } else {
-        // Released slightly past 350ms without dragging -> treat as Smart Tap fallback if quickPlay
-        if (storage.state.settings.quickPlay) {
-          this._handleSmartTap(st);
-        }
+        // 125ms smooth elastic spring-back to original pile
+        st.clones.forEach((cl, i) => {
+          cl.classList.remove('is-dragging');
+          cl.classList.add('is-snap-anim');
+          cl.style.left = `${st.originLeft}px`;
+          cl.style.top = `${st.originTop + st.cloneOffsetsY[i]}px`;
+          cl.style.transform = 'rotate(0deg)';
+        });
+        sound.play('card_no_moves');
+        haptics.trigger('Failure', 'illegal_drop_return');
+        setTimeout(() => {
+          this.dragLayer.innerHTML = '';
+          st.stackEls.forEach((orig) => { orig.style.opacity = ''; });
+        }, CFG.SNAP_DURATION_MS);
       }
     }
 
-    _findMagneticDropTarget(st) {
-      const lead = st.moving[0];
+    /**
+     * Spec Section 5.2: All-table 2D squared center distance (dx^2 + dy^2) -> single nearest stack!
+     */
+    _findSingleNearestPile(st) {
       const cx = (st.curX !== undefined ? st.curX : st.originLeft) + this.layout.cardW / 2;
       const cy = (st.curY !== undefined ? st.curY : st.originTop) + this.layout.cardH / 2;
-      const radius = CFG.MAGNETIC_SNAP_RADIUS_PX; // 64 px (Spec 5.3)
-      const candidates = [];
+      let best = null;
+      let bestDistSq = Infinity;
 
-      // Check Foundations (single card only)
-      if (st.moving.length === 1) {
-        this.slotRects.foundations.forEach((r, fIdx) => {
-          if (!this.engine.canPlaceOnFoundation(lead, fIdx)) return;
-          const tx = r.x + this.layout.cardW / 2;
-          const ty = r.y + this.layout.cardH / 2;
-          const d = Math.hypot(cx - tx, cy - ty);
-          if (d <= radius) candidates.push({ dst: { zone: 'foundation', index: fIdx }, dist: d });
-        });
-      }
-
-      // Check all 7 Tableau column tails
-      this.slotRects.tableau.forEach((r, cIdx) => {
-        if (st.src.zone === 'tableau' && st.src.index === cIdx) return;
-        if (!this.engine.canPlaceOnTableau(lead, cIdx)) return;
-        const ys = this._computeTableauCardYs(cIdx);
-        const tailY = ys.length > 0 ? ys[ys.length - 1] : r.y;
-        const tx = r.x + this.layout.cardW / 2;
-        const ty = tailY + this.layout.cardH / 2;
-        const d = Math.hypot(cx - tx, cy - ty);
-        // Accept within 64px magnetic snap radius OR bounding overlap
-        const overlapX = Math.abs(cx - tx) < this.layout.cardW * 0.72;
-        const overlapY = Math.abs(cy - ty) < this.layout.cardH * 0.72;
-        if (d <= radius || (overlapX && overlapY)) {
-          candidates.push({ dst: { zone: 'tableau', index: cIdx }, dist: d });
+      // Scan all 4 Foundations
+      this.slotRects.foundations.forEach((r, fIdx) => {
+        if (st.src.zone === 'foundation' && st.src.index === fIdx) return;
+        const dx = cx - (r.x + this.layout.cardW / 2);
+        const dy = cy - (r.y + this.layout.cardH / 2);
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = { zone: 'foundation', index: fIdx, distSq: dSq };
         }
       });
 
-      if (!candidates.length) return null;
-      candidates.sort((a, b) => a.dist - b.dist);
-      return candidates[0].dst;
+      // Scan all 7 Tableaus
+      this.slotRects.tableau.forEach((r, cIdx) => {
+        if (st.src.zone === 'tableau' && st.src.index === cIdx) return;
+        const { ys } = this.computeTableauColumnYs(cIdx);
+        const tailY = ys.length > 0 ? ys[ys.length - 1] : r.y;
+        const dx = cx - (r.x + this.layout.cardW / 2);
+        const dy = cy - (tailY + this.layout.cardH / 2);
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = { zone: 'tableau', index: cIdx, distSq: dSq };
+        }
+      });
+
+      return best;
     }
 
-    _handleSmartTap(st) {
+    _handleTapToMove(st) {
       const dst = this.engine.findSmartTapDestination(st.src);
       if (!dst) {
-        // Spec 5.3 & VFX 2.2: Exact 6π / 8px horizontal damped sine shake + no_move + Heavy haptics
+        // Spec 2.1 & VFX 2: 200ms in-place 3-cycle X-axis micro-shake (5.5% cardW), ZERO screen shake!
         st.stackEls.forEach((el) => {
           el.classList.remove('is-shaking');
           void el.offsetWidth;
           el.classList.add('is-shaking');
           setTimeout(() => el.classList.remove('is-shaking'), CFG.SHAKE_DURATION_MS + 20);
         });
-        sound.play('no_move');
-        haptics.trigger('heavy', 'card_not_move');
+        sound.play('card_no_moves');
+        haptics.trigger('Warning', 'invalid_tap_shake');
         return;
       }
 
-      // Smooth 180ms flight animation with gold glow
-      this._animateMoveFlight(st.src, dst, st.moving, st.originLeft, st.originTop, () => {
-        this._commitMoveWithFeedback(st.src, dst, true);
+      // 125ms crisp snap flight to target
+      const dstPt = this._getDestinationPoint(dst);
+      this.fxLayer.innerHTML = '';
+      const clones = st.moving.map((card, i) => {
+        const cl = this._createCardEl(card);
+        cl.classList.add('is-snap-anim');
+        cl.style.left = `${st.originLeft}px`;
+        cl.style.top = `${st.originTop + i * Math.round(this.layout.cardH * 0.12)}px`;
+        cl.style.zIndex = String(80 + i);
+        this.fxLayer.appendChild(cl);
+        return cl;
       });
+      requestAnimationFrame(() => {
+        clones.forEach((cl, i) => {
+          cl.style.left = `${dstPt.x}px`;
+          cl.style.top = `${dstPt.y + i * Math.round(this.layout.cardH * 0.12)}px`;
+        });
+      });
+      setTimeout(() => {
+        this.fxLayer.innerHTML = '';
+        this._commitMoveWithFeedback(st.src, dst);
+      }, CFG.SNAP_DURATION_MS);
     }
 
     _getDestinationPoint(dst) {
@@ -1447,39 +1447,12 @@ window.SolitaireApp = window.SolitaireApp || {};
         return { x: r.x, y: r.y };
       }
       const r = this.slotRects.tableau[dst.index];
-      const ys = this._computeTableauCardYs(dst.index);
-      const col = this.engine.tableau[dst.index];
-      if (!col.length) return { x: r.x, y: r.y };
-      const lastY = ys[ys.length - 1];
-      const step = Math.round(this.layout.cardH * (this.colShrunk[dst.index] ? 0.28 : 0.34));
-      return { x: r.x, y: lastY + step };
+      const { ys, upOffset } = this.computeTableauColumnYs(dst.index);
+      if (!ys.length) return { x: r.x, y: r.y };
+      return { x: r.x, y: ys[ys.length - 1] + upOffset };
     }
 
-    _animateMoveFlight(src, dst, movingCards, fromX, fromY, onDone) {
-      const toPt = this._getDestinationPoint(dst);
-      this.fxLayer.innerHTML = '';
-      const clones = movingCards.map((card, i) => {
-        const cl = this._createCardElement(card);
-        cl.classList.add('is-flying');
-        cl.style.left = `${fromX}px`;
-        cl.style.top = `${fromY + i * Math.round(this.layout.cardH * 0.30)}px`;
-        cl.style.zIndex = String(80 + i);
-        this.fxLayer.appendChild(cl);
-        return cl;
-      });
-      requestAnimationFrame(() => {
-        clones.forEach((cl, i) => {
-          cl.style.left = `${toPt.x}px`;
-          cl.style.top = `${toPt.y + i * Math.round(this.layout.cardH * 0.30)}px`;
-        });
-      });
-      setTimeout(() => {
-        this.fxLayer.innerHTML = '';
-        onDone();
-      }, CFG.FLIGHT_ARC_MS);
-    }
-
-    _commitMoveWithFeedback(src, dst, wasTap) {
+    _commitMoveWithFeedback(src, dst) {
       const res = this.engine.moveCards(src, dst);
       if (!res.ok) {
         this.renderBoard();
@@ -1487,148 +1460,259 @@ window.SolitaireApp = window.SolitaireApp || {};
       }
 
       if (dst.zone === 'foundation') {
-        sound.playFoundationScale(res.comboStep);
-        const lead = res.cards[0];
-        const isMilestone = lead.rank === 1 || lead.rank === 13;
-        haptics.trigger('light', isMilestone ? (lead.rank === 1 ? 'card_A_foundation' : 'card_K_foundation') : 'card_foundation');
+        // 8-Step Ascending Harmony (foundation_streak_1..8, fixed pitch=1.0, Aux channel)
+        sound.playFoundationHarmony(res.foundationStreak);
+        haptics.trigger('ImpactLight', 'foundation_land');
         const fRect = this.slotRects.foundations[dst.index];
-        const colors = lead.color === 'red'
-          ? ['#FFD54F', '#F43F5E', '#FFF3B0', '#FFFFFF']
-          : ['#FFD54F', '#38BDF8', '#E2E8F0', '#FFFFFF'];
-        this.particles.burst(fRect.x + this.layout.cardW / 2, fRect.y + this.layout.cardH / 2, { isMilestone, colors });
+        this.particles.burst(fRect.x + this.layout.cardW / 2, fRect.y + this.layout.cardH / 2, {
+          count: res.cards[0].rank === 13 ? 14 : 10,
+          scale: res.cards[0].rank === 13 ? 1.3 : 1.0,
+        });
       } else {
-        sound.play('card_move');
-        haptics.trigger('selection', 'tableau_drop');
+        sound.play('card_flip');
+        haptics.trigger('Selection', 'tableau_snap');
       }
 
       if (res.collectedToken) {
-        const pieceRes = storage.unlockNextPuzzlePiece();
-        if (pieceRes) {
-          this.showToast(`🧩 收集拼图碎片！第 ${pieceRes.act} 幕 (${pieceRes.totalUnlocked}/${pieceRes.totalPieces})`);
+        const pRes = storage.unlockNextPuzzlePiece();
+        if (pRes) {
+          haptics.trigger('ImpactLight', 'puzzle_piece_collect');
+          this.showToast(`🧩 收集拼图碎片！第 ${pRes.act} 幕 (${pRes.totalUnlocked}/${pRes.totalPieces})`);
         }
       }
 
-      this._saveCurrentSnapshot();
-      this.renderBoard();
+      this._saveSnapshot();
+      this.renderBoard(res.flippedCol);
       this.updateHUD(res.scoreDelta !== 0);
-      this._resetAutoHintTimer();
 
       if (res.isWin) {
         this._handleVictory(res.timeBonus);
       } else {
-        this._checkDeadlockAndPrompt(false);
+        this._scheduleDeadlockCheck(false);
       }
     }
 
-    // ==================== UNDO, HINT, AUTO-COMPLETE, DEADLOCK & JOKER ====================
+    // ==================== UNDO, 4-STAGE HINT, MAGIC WAND, 4-STAGE BOOST SHUFFLE ====================
     triggerUndo() {
-      if (this.boardLocked || this.isAutoCompleting) return;
+      if (this.boardLocked || this.isAutoCompleting || this.isShuffling) return;
       this._clearHintVisuals();
       const res = this.engine.undo();
       if (!res.ok) {
-        sound.play('no_move');
+        sound.play('card_no_moves');
         return;
       }
-      sound.play('undo');
-      haptics.trigger('selection', 'undo');
-      this._saveCurrentSnapshot();
+      sound.play('card_undo');
+      haptics.trigger('Selection', 'undo');
+      this._saveSnapshot();
       this.renderBoard();
-      if (this.engine.showUndoGuide) {
-        this.showToast('💡 连续撤销提示：试试点击【提示】查看更优路线！');
-      }
+      this.updateHUD(false);
     }
 
+    /**
+     * 18-Level Smart Hint + 4-Stage Ghost Choreography (VFX Spec 3):
+     *   Stage 1: Lift (1,000ms) -> Stage 2: Fly (900ms) -> Stage 3: Pause (20ms) -> Stage 4: Return (300ms)
+     */
     triggerHint() {
-      if (this.boardLocked || this.isAutoCompleting) return;
+      if (this.boardLocked || this.isAutoCompleting || this.isShuffling) return;
       this._clearHintVisuals();
       const hint = this.engine.findBestHint();
+      this.lastHintResult = hint;
       if (!hint) {
-        sound.play('no_move');
-        this._checkDeadlockAndPrompt(true);
+        sound.play('card_no_moves');
+        this.openDeadlockModal();
         return;
       }
-      sound.play('hint');
-      haptics.trigger('selection', 'hint');
+      sound.play('card_hint');
+      haptics.trigger('Selection', 'hint_trigger');
+      this.showToast(`💡 ${hint.reason}`, 2200);
 
       if (hint.type === 'draw' || hint.type === 'recycle') {
         const ring = document.createElement('div');
         ring.className = 'hint-ring';
-        ring.style.left = `${this.slotRects.stock.x - 2}px`;
-        ring.style.top = `${this.slotRects.stock.y - 2}px`;
-        ring.style.width = `${this.layout.cardW + 4}px`;
-        ring.style.height = `${this.layout.cardH + 4}px`;
+        ring.style.left = `${this.slotRects.stock.x - 3}px`;
+        ring.style.top = `${this.slotRects.stock.y - 3}px`;
+        ring.style.width = `${this.layout.cardW + 6}px`;
+        ring.style.height = `${this.layout.cardH + 6}px`;
         this.fxLayer.appendChild(ring);
-        setTimeout(() => this._clearHintVisuals(), 1800);
+        this.hintTimers.push(setTimeout(() => this._clearHintVisuals(), 2200));
         return;
       }
 
-      // Render glowing ghost card flying from src to dst + target highlight ring
       let fromPt;
       if (hint.src.zone === 'waste') {
         fromPt = { x: this.slotRects.waste.x, y: this.slotRects.waste.y };
+      } else if (hint.src.zone === 'foundation') {
+        fromPt = { x: this.slotRects.foundations[hint.src.index].x, y: this.slotRects.foundations[hint.src.index].y };
       } else {
-        const ys = this._computeTableauCardYs(hint.src.index);
+        const { ys } = this.computeTableauColumnYs(hint.src.index);
         fromPt = { x: this.slotRects.tableau[hint.src.index].x, y: ys[hint.src.cardIndex] };
       }
       const toPt = this._getDestinationPoint(hint.dst);
 
-      const srcRing = document.createElement('div');
-      srcRing.className = 'hint-ring';
-      srcRing.style.left = `${fromPt.x - 2}px`;
-      srcRing.style.top = `${fromPt.y - 2}px`;
-      srcRing.style.width = `${this.layout.cardW + 4}px`;
-      srcRing.style.height = `${this.layout.cardH + 4}px`;
-      this.fxLayer.appendChild(srcRing);
-
       const dstRing = document.createElement('div');
       dstRing.className = 'hint-ring';
-      dstRing.style.left = `${toPt.x - 2}px`;
-      dstRing.style.top = `${toPt.y - 2}px`;
-      dstRing.style.width = `${this.layout.cardW + 4}px`;
-      dstRing.style.height = `${this.layout.cardH + 4}px`;
+      dstRing.style.left = `${toPt.x - 3}px`;
+      dstRing.style.top = `${toPt.y - 3}px`;
+      dstRing.style.width = `${this.layout.cardW + 6}px`;
+      dstRing.style.height = `${this.layout.cardH + 6}px`;
       this.fxLayer.appendChild(dstRing);
 
-      const ghost = this._createCardElement(hint.card);
+      const ghost = this._createCardEl(hint.card);
       ghost.classList.add('is-hint-ghost');
-      ghost.style.transition = 'left 680ms cubic-bezier(0.22, 1, 0.36, 1), top 680ms cubic-bezier(0.22, 1, 0.36, 1)';
       ghost.style.left = `${fromPt.x}px`;
       ghost.style.top = `${fromPt.y}px`;
+      ghost.style.zIndex = '90';
       this.fxLayer.appendChild(ghost);
+
+      // Stage 1: Lift 1,000ms
       requestAnimationFrame(() => {
-        ghost.style.left = `${toPt.x}px`;
-        ghost.style.top = `${toPt.y}px`;
+        ghost.style.transition = `transform ${CFG.HINT_LIFT_MS}ms ease-out`;
+        ghost.style.transform = `translateY(${-Math.round(this.layout.cardH * 0.24)}px) scale(1.06)`;
       });
 
-      setTimeout(() => this._clearHintVisuals(), 1900);
+      // Stage 2: Fly to target 900ms
+      this.hintTimers.push(setTimeout(() => {
+        ghost.style.transition = `left ${CFG.HINT_FLY_MS}ms cubic-bezier(0.22, 1, 0.36, 1), top ${CFG.HINT_FLY_MS}ms cubic-bezier(0.22, 1, 0.36, 1), transform ${CFG.HINT_FLY_MS}ms ease`;
+        ghost.style.left = `${toPt.x}px`;
+        ghost.style.top = `${toPt.y}px`;
+        ghost.style.transform = 'translateY(0px) scale(1.04)';
+      }, CFG.HINT_LIFT_MS));
+
+      // Stage 3 (20ms pause) -> Stage 4: Return 300ms
+      this.hintTimers.push(setTimeout(() => {
+        ghost.style.transition = `left ${CFG.HINT_RETURN_MS}ms ease-in-out, top ${CFG.HINT_RETURN_MS}ms ease-in-out, transform ${CFG.HINT_RETURN_MS}ms ease`;
+        ghost.style.left = `${fromPt.x}px`;
+        ghost.style.top = `${fromPt.y}px`;
+        ghost.style.transform = 'scale(1)';
+      }, CFG.HINT_LIFT_MS + CFG.HINT_FLY_MS + CFG.HINT_PAUSE_MS));
+
+      this.hintTimers.push(setTimeout(() => {
+        this._clearHintVisuals();
+      }, CFG.HINT_LIFT_MS + CFG.HINT_FLY_MS + CFG.HINT_PAUSE_MS + CFG.HINT_RETURN_MS + 60));
     }
 
     _clearHintVisuals() {
+      this.hintTimers.forEach((t) => clearTimeout(t));
+      this.hintTimers = [];
       this.fxLayer.innerHTML = '';
     }
 
-    _resetAutoHintTimer() {
-      clearTimeout(this.autoHintTimer);
-      if (!storage.state.settings.autoHints || this.viewGame.hidden || this.engine.won) return;
-      this.autoHintTimer = setTimeout(() => {
-        if (!this.viewGame.hidden && !this.engine.won && !document.querySelector('dialog[open]')) {
-          this.triggerHint();
-        }
-      }, 9000);
+    /**
+     * Magic Wand (Daily Free 1 + RV +1, Face-Down Priority Extraction)
+     */
+    triggerMagicWand() {
+      if (this.boardLocked || this.isAutoCompleting || this.isShuffling || this.engine.won) return;
+      this._clearHintVisuals();
+
+      if (storage.getTotalWands() <= 0) {
+        this.playRewardedVideo('rv_magic_wand', '看激励视频免费获得 1 次魔棒', () => {
+          storage.grantWandFromRV(1);
+          this.updateHUD();
+          this._executeMagicWandNow();
+        });
+        return;
+      }
+      this._executeMagicWandNow();
     }
 
-    _checkAutoCompleteBanner() {
-      const btn = $('btn-autocomplete');
-      const eligible = this.engine.canAutoComplete() && !this.isAutoCompleting;
-      if (eligible && storage.state.settings.autoCollect === 'auto') {
-        btn.hidden = true;
-        setTimeout(() => {
-          if (this.engine.canAutoComplete() && !this.isAutoCompleting) {
-            this.runAutoComplete();
-          }
-        }, 280);
-      } else {
-        btn.hidden = !eligible;
+    _executeMagicWandNow() {
+      const res = this.engine.applyMagicWand();
+      if (!res.ok) {
+        this.showToast('当前牌局已无需魔棒');
+        return;
       }
+      storage.consumeOneWand();
+      sound.play('powerup_magic_wand');
+      haptics.trigger('Custom', 'magic_wand');
+
+      const pt = this._getDestinationPoint(res.dst);
+      this.particles.burst(pt.x + this.layout.cardW / 2, pt.y + this.layout.cardH / 2, {
+        count: 18,
+        scale: 1.35,
+        colors: ['#FFDE63', '#FFB33B', '#A3D85F', '#FFFFFF'],
+      });
+      this._saveSnapshot();
+      this.renderBoard();
+      this.updateHUD(true);
+      this.showToast(`🪄 魔棒暗牌优先抽出：${res.card.label}${res.card.symbol} 已飞入合法位！`);
+
+      if (res.isWin) this._handleVictory(res.timeBonus);
+    }
+
+    /**
+     * 33% Smart Boost Shuffle + Exact 4-Stage Choreography (550 + 450 + 250 + 450 = 1,700ms)
+     */
+    triggerBoostShuffle(forceBoost = null, fastMode = false) {
+      if (this.boardLocked || this.isAutoCompleting || this.isShuffling || this.engine.won) return;
+      this._clearHintVisuals();
+      if (this.engine.getShufflePoolSize() < 2) {
+        sound.play('card_no_moves');
+        this.showToast('🚫 当前无暗牌/牌库可洗（无牌可洗）');
+        this.openDeadlockModal('no_shuffle');
+        return;
+      }
+
+      this.isShuffling = true;
+      this.boardLocked = true;
+      const scale = fastMode ? 0.15 : 1.0;
+      const [s1, s2, s3, s4] = CFG.SHUFFLE_STAGES_MS.map((ms) => Math.round(ms * scale));
+
+      const cx = (this.layout.stageW - this.layout.cardW) / 2;
+      const cy = (this.layout.stageH - this.layout.cardH) / 2;
+
+      // Collect animatable face-down & stock cards
+      const animCards = Array.from(this.cardsLayer.querySelectorAll('.playing-card')).filter((el) => {
+        return el.dataset.zone === 'stock' || el.dataset.zone === 'waste' || !!el.querySelector('.card-face-down');
+      });
+
+      // Stage 1: Gather to center (550ms)
+      animCards.forEach((el, i) => {
+        el.style.transition = `left ${s1}ms ease-in-out, top ${s1}ms ease-in-out`;
+        el.style.left = `${cx + (i % 2 === 0 ? -10 : 10)}px`;
+        el.style.top = `${cy + (i % 5) * 1.5}px`;
+      });
+      haptics.trigger('ImpactMedium', 'shuffle_start');
+
+      // Stage 2: Riffle merge (450ms) with 5 micro-shuffle slices
+      setTimeout(() => {
+        for (let k = 0; k < 5; k++) {
+          setTimeout(() => sound.playShuffleSlice(), Math.round((k * s2) / 5));
+        }
+        animCards.forEach((el) => {
+          el.style.transition = `left ${s2}ms ease-in-out, transform ${s2}ms ease-in-out`;
+          el.style.left = `${cx}px`;
+          el.style.transform = 'scale(1.04)';
+        });
+      }, s1);
+
+      // Stage 3: Fast split (250ms)
+      setTimeout(() => {
+        animCards.forEach((el, i) => {
+          el.style.transition = `left ${s3}ms ease-out, transform ${s3}ms ease-out`;
+          el.style.left = `${cx + (i % 2 === 0 ? -24 : 24)}px`;
+          el.style.transform = 'scale(1)';
+        });
+      }, s1 + s2);
+
+      // Stage 4: Commit 33% Boosted Shuffle & Deal Back (450ms)
+      setTimeout(() => {
+        const res = this.engine.applyBoostedShuffle(forceBoost);
+        this._saveSnapshot();
+        this.renderBoard();
+        this.isShuffling = false;
+        this.boardLocked = false;
+        haptics.trigger('ImpactLight', 'shuffle_done');
+        this.showToast(res.boostTriggered
+          ? `🔀 洗牌完成（触发 33% 智能助推，已置入关键好牌）`
+          : `🔀 洗牌完成，已重新编排 ${res.poolSize} 张牌序`);
+      }, s1 + s2 + s3 + s4);
+    }
+
+    // ==================== AUTO-COMPLETE / QUICKPLAY (300ms flight / 350ms stagger) ====================
+    _checkAutoCompleteButton() {
+      const btn = $('btn-autocomplete');
+      const ok = this.engine.canAutoComplete() && !this.isAutoCompleting;
+      btn.hidden = !ok;
     }
 
     runAutoComplete() {
@@ -1636,8 +1720,9 @@ window.SolitaireApp = window.SolitaireApp || {};
       this.isAutoCompleting = true;
       this.boardLocked = true;
       $('btn-autocomplete').hidden = true;
-      sound.play('auto_complete');
-      haptics.trigger('light', 'solitaire_auto');
+      haptics.trigger('ImpactLight', 'auto_complete_start');
+
+      const intervalMs = this.quickplayFastTestMode ? 55 : (storage.state.settings.quickPlay ? CFG.QUICKPLAY_INTERVAL_MS : 225);
 
       const step = () => {
         const res = this.engine.stepAutoComplete();
@@ -1647,13 +1732,10 @@ window.SolitaireApp = window.SolitaireApp || {};
           this.renderBoard();
           return;
         }
-        sound.playFoundationScale(res.comboStep);
-        haptics.trigger('light', 'auto_collect_card');
+        sound.playFoundationHarmony(res.foundationStreak);
+        haptics.trigger('Selection', 'quickplay_card');
         const fRect = this.slotRects.foundations[res.dst.index];
-        this.particles.burst(fRect.x + this.layout.cardW / 2, fRect.y + this.layout.cardH / 2, {
-          count: 8,
-          isMilestone: res.cards[0].rank === 13,
-        });
+        this.particles.burst(fRect.x + this.layout.cardW / 2, fRect.y + this.layout.cardH / 2, { count: 8 });
         this.renderBoard();
         this.updateHUD(true);
 
@@ -1662,83 +1744,54 @@ window.SolitaireApp = window.SolitaireApp || {};
           this.boardLocked = false;
           this._handleVictory(res.timeBonus);
         } else {
-          setTimeout(step, 70); // VFX Spec 4.2: 60-90ms staggered cadence
+          setTimeout(step, intervalMs);
         }
       };
       step();
     }
 
-    _checkDeadlockAndPrompt(forceShow) {
+    // ==================== DUAL-STATE DEADLOCK MODAL ('无步可走' vs '无牌可洗') ====================
+    _scheduleDeadlockCheck(immediate) {
+      clearTimeout(this.deadlockTimer);
       if (this.engine.won || this.isAutoCompleting) return;
-      if (!forceShow && this.deadlockPromptShownForMoves === this.engine.moves) return;
-      if (this.engine.isDeadlocked()) {
-        this.deadlockPromptShownForMoves = this.engine.moves;
-        this.openDeadlockModal();
-      }
+      if (!immediate && this.deadlockCheckedMoves === this.engine.moves) return;
+      const delay = immediate ? 120 : 480; // Gentle anti-disturb buffer per VFX Spec 8
+      this.deadlockTimer = setTimeout(() => {
+        const dState = this.engine.getDeadlockState();
+        if (dState !== 'none') {
+          this.deadlockCheckedMoves = this.engine.moves;
+          this.openDeadlockModal(dState);
+        }
+      }, delay);
     }
 
-    openDeadlockModal() {
-      $('deadlock-joker-stock').textContent = String(storage.state.jokers);
-      const useBtn = $('btn-deadlock-use-joker');
-      if (storage.state.jokers > 0) {
-        useBtn.textContent = `🃏 使用紫金万能卡破局 (余 ${storage.state.jokers} 张)`;
-      } else {
-        useBtn.textContent = `🪙 花费 ${CFG.JOKER_COIN_PRICE} 金币购买并破局`;
-      }
+    openDeadlockModal(forcedState) {
+      const state = forcedState || this.engine.getDeadlockState();
+      const isNoShuffle = state === 'no_shuffle';
+      const wands = storage.getTotalWands();
+
+      $('dlg-deadlock-title').textContent = isNoShuffle ? '无牌可洗' : '无步可走';
+      $('deadlock-state-badge').textContent = isNoShuffle
+        ? '死局状态：无牌可洗 · 牌库与暗牌已无洗牌池'
+        : '死局状态：无步可走 · 可用魔棒破局或 33% 助推洗牌';
+      $('deadlock-desc').textContent = isNoShuffle
+        ? '场上已无剩余暗牌与牌库可重洗，建议优先使用【魔棒】破局、撤回或重开本局。'
+        : '当前所有明牌与牌库均暂无推进步，优先使用【魔棒】暗牌抽出，或尝试【33% 助推洗牌】。';
+
+      $('btn-deadlock-wand').textContent = wands > 0
+        ? `🪄 使用魔棒破局 (余 ${wands} 次)`
+        : '🎬 看激励视频领魔棒破局 (+1)';
+      $('btn-deadlock-shuffle').disabled = isNoShuffle;
       this.openDialog('dlg-deadlock');
     }
 
-    handleBoardJokerClick() {
-      if (this.boardLocked || this.isAutoCompleting || this.engine.won) return;
-      this.openDeadlockModal();
-    }
-
-    executeJokerFromModal() {
-      if (storage.state.jokers > 0) {
-        storage.state.jokers -= 1;
-        storage.save();
-        this.closeDialog('dlg-deadlock');
-        this.executeJokerRescue();
-      } else if (storage.state.coins >= CFG.JOKER_COIN_PRICE) {
-        storage.state.coins -= CFG.JOKER_COIN_PRICE;
-        storage.save();
-        this.closeDialog('dlg-deadlock');
-        this.executeJokerRescue();
-      } else {
-        this.showToast(`金币不足 ${CFG.JOKER_COIN_PRICE}，可点击下方免费看视频领取！`);
-      }
-    }
-
-    executeJokerRescue() {
-      const res = this.engine.applyJokerRescue();
-      if (!res.ok) {
-        this.showToast('当前牌局已无需万能卡');
-        return;
-      }
-      sound.play('joker_cast');
-      haptics.trigger('heavy', 'joker_cast');
-
-      // Dazzling Purple-Gold Neon burst on target Foundation
-      const fRect = this.slotRects.foundations[res.fIdx];
-      this.particles.burst(fRect.x + this.layout.cardW / 2, fRect.y + this.layout.cardH / 2, {
-        count: 18,
-        isMilestone: true,
-        colors: ['#FFD54F', '#C026D3', '#A855F7', '#FFFFFF'],
-      });
-      this._saveCurrentSnapshot();
-      this.renderBoard();
-      this.updateHUD(true);
-      this.renderHome();
-      this.showToast(`✨ 紫金霓虹万能卡破局成功！已将 ${res.card.label}${res.card.symbol} 收入槽位`);
-
-      if (res.isWin) {
-        this._handleVictory(0);
-      }
-    }
-
-    // ==================== VICTORY CASCADE -> SETTLEMENT & WHEEL ====================
+    // ==================== VICTORY (250ms DELAY -> WATERFALL -> IAA ANTI-FORCE-KILL -> XP & PRAISE TOAST) ====================
     _handleVictory(timeBonus) {
       storage.clearSnapshot();
+      iaa.recordBehavior('wins');
+      // Mark persistent pendingWinAd sentinel BEFORE settlement interstitial completes (Spec 7.2 Anti-Force-Kill!)
+      iaa.markPendingWinAd(true);
+
       const winRes = storage.recordGameWin({
         drawCount: this.engine.drawCount,
         scoreMode: this.engine.scoreMode,
@@ -1746,33 +1799,58 @@ window.SolitaireApp = window.SolitaireApp || {};
         timeSec: this.engine.elapsedSec,
         moves: this.engine.moves,
         usedUndo: this.engine.usedUndo,
+        isReplay: this.engine.isReplay,
         dailyDate: this.engine.dailyDate,
       });
 
-      sound.play('won');
-      haptics.trigger('heavy', 'check_out');
-      this.updateBannerVisibility();
-      this.renderHome();
+      sound.play('win_trumpet');
+      haptics.trigger('Success', 'victory_win');
+      this.updateHUD();
 
-      // Launch Classic Parabolic Waterfall Cascade (150ms interval, e=0.75, tap anywhere to skip!)
-      this.cascade.start(
-        this.slotRects.foundations,
-        this.engine.foundations,
-        this.layout.cardW,
-        this.layout.cardH,
-        () => {
-          // Victory Funnel Gate 1 (Spec 7.1.1)
-          monetization.triggerVictoryGate1();
-          this._openVictoryModal(winRes, timeBonus);
+      // Performance Praise Capsule Toast check (Spec 4.3: t <= 136s && moves <= 128 && Std score >= 5600, 75% prob)
+      this._maybeShowPraiseToast();
+
+      const finishToModal = () => {
+        iaa.tryInterstitial('victory_settlement');
+        iaa.markPendingWinAd(false); // Normal completion clears pendingWinAd sentinel!
+        this._openVictoryModal(winRes, timeBonus);
+      };
+
+      // Spec 2.3 & VFX 4.3: 250ms victory start delay before waterfall cascade
+      setTimeout(() => {
+        if (storage.state.settings.victoryAnim) {
+          this.cascade.start(
+            this.slotRects.foundations,
+            this.engine.foundations,
+            this.layout.cardW,
+            this.layout.cardH,
+            finishToModal
+          );
+        } else {
+          finishToModal();
         }
-      );
+      }, CFG.VICTORY_START_DELAY_MS);
+    }
+
+    _maybeShowPraiseToast(forceProb = false) {
+      const P = CFG.PRAISE;
+      const qualifies =
+        this.engine.scoreMode === 'standard' &&
+        this.engine.elapsedSec <= P.MAX_TIME_SEC &&
+        this.engine.moves <= P.MAX_MOVES &&
+        this.engine.score >= P.MIN_STD_SCORE;
+      if (qualifies && (forceProb || Math.random() < P.PROBABILITY)) {
+        const msg = P.MESSAGES[Math.floor(Math.random() * P.MESSAGES.length)];
+        this.showPraiseToast(msg);
+        return true;
+      }
+      return false;
     }
 
     _openVictoryModal(winRes, timeBonus) {
-      this.victoryClaimed = false;
-      this.victoryBaseCoins = winRes.levelUpInfo.leveledUp ? winRes.levelUpInfo.baseCoins : 15;
-
-      sound.play(winRes.levelUpInfo.leveledUp ? 'audio_levelup' : 'audio_complete_page');
+      this._victoryXpDoubled = false;
+      this._lastVictoryBaseXp = winRes.xpEarned;
+      sound.play(winRes.isNewBestScore ? 'new_best_alltime' : 'win_counter_increase');
 
       $('vic-score').textContent = this.engine.scoreMode === 'standard'
         ? String(this.engine.score)
@@ -1782,143 +1860,60 @@ window.SolitaireApp = window.SolitaireApp || {};
       $('vic-best-score').hidden = !winRes.isNewBestScore;
       $('vic-best-time').hidden = !winRes.isNewBestTime;
       $('vic-best-moves').hidden = !winRes.isNewBestMoves;
-      $('vic-bonus-note').textContent = timeBonus > 0 ? `含速通时间奖励 +${timeBonus} 分` : '';
+      $('vic-bonus-note').textContent = timeBonus > 0
+        ? `胜利时间加成 +${timeBonus} 分 (公式 700,000 / max(t, 25)，上限 28,000)`
+        : '';
 
-      const lvl = storage.getLevelProgress();
-      $('vic-level-pill').textContent = winRes.levelUpInfo.leveledUp ? `UP! Lv.${lvl.level}` : `Lv.${lvl.level}`;
-      $('vic-xp-text').textContent = `经验 +${winRes.starsEarned} ★ (${lvl.stars}/${lvl.starsReq})`;
-      $('vic-xp-fill').style.width = `${lvl.pct}%`;
-      $('vic-base-coins-lbl').textContent = `基础奖励 +${this.victoryBaseCoins} 金币`;
+      $('vic-flag-pill').textContent = winRes.flag.label;
+      $('vic-xp-gain').textContent = `+${winRes.xpEarned} XP`;
+      this._refreshVictoryXpDisplay(winRes.xpInfo);
 
-      const badgesHost = $('vic-event-badges');
-      badgesHost.innerHTML = '';
-      if (winRes.newBoxTier) {
-        const chip = document.createElement('span');
-        chip.className = 'vic-event-chip';
-        chip.textContent = `🎁 解锁第 ${winRes.newBoxTier} 色连胜 3D 礼盒！`;
-        badgesHost.appendChild(chip);
+      const chips = $('vic-unlock-chips');
+      chips.innerHTML = '';
+      if (winRes.xpInfo.unlockedByLevel.length) {
+        winRes.xpInfo.unlockedByLevel.forEach((name) => {
+          const sp = document.createElement('span');
+          sp.className = 'vic-chip';
+          sp.textContent = `🎉 升级解锁：${name}`;
+          chips.appendChild(sp);
+        });
       }
-      if (winRes.puzzleUnlockedPiece) {
-        const chip = document.createElement('span');
-        chip.className = 'vic-event-chip';
-        chip.textContent = `🧩 第 ${winRes.puzzleUnlockedPiece.act} 幕拼图 +1 (${winRes.puzzleUnlockedPiece.totalUnlocked}/${winRes.puzzleUnlockedPiece.totalPieces})`;
-        badgesHost.appendChild(chip);
+      if (winRes.puzzlePiece) {
+        const sp = document.createElement('span');
+        sp.className = 'vic-chip';
+        sp.textContent = `🧩 第 ${winRes.puzzlePiece.act} 幕拼图 +1 (${winRes.puzzlePiece.totalUnlocked}/${winRes.puzzlePiece.totalPieces})`;
+        chips.appendChild(sp);
       }
       if (winRes.dailyResult) {
-        sound.play('daily_crown');
-        const chip = document.createElement('span');
-        chip.className = 'vic-event-chip';
-        chip.textContent = `👑 每日挑战达成！本月已胜 ${winRes.dailyResult.winsInMonth} 天`;
-        badgesHost.appendChild(chip);
+        sound.play('daily_medal');
+        const sp = document.createElement('span');
+        sp.className = 'vic-chip';
+        sp.textContent = `👑 每日挑战达成 · 本月 ${winRes.dailyResult.winsInMonth} 天`;
+        chips.appendChild(sp);
       }
 
-      $('btn-vic-wheel-ad').disabled = false;
+      const rvBtn = $('btn-vic-rv-xp');
+      rvBtn.disabled = false;
+      rvBtn.textContent = `🎬 看激励视频 XP 翻倍 (+${winRes.xpEarned} XP)`;
       this.openDialog('dlg-victory');
-      this.wheel.start(this.victoryBaseCoins);
-    }
-
-    _claimBaseVictoryCoinsIfNeeded() {
-      if (this.victoryClaimed) return;
-      this.victoryClaimed = true;
-      storage.state.coins += this.victoryBaseCoins;
-      storage.save();
-      sound.play('audio_collect_coins');
-      this.renderHome();
-    }
-
-    // ==================== 7-COLOR 3D STREAK GIFT BOXES ====================
-    renderGiftModal() {
-      const sb = storage.state.streakBox;
-      const protectBanner = $('streak-protect-banner');
-      protectBanner.hidden = !(sb.lastLostStreak > 0);
-      if (sb.lastLostStreak > 0) {
-        $('lost-streak-num').textContent = String(sb.lastLostStreak);
-      }
-
-      // Default select first ready box if any
-      if (sb.unclaimedTiers.length > 0 && !sb.unclaimedTiers.includes(this.giftSelectedTier)) {
-        this.giftSelectedTier = sb.unclaimedTiers[0];
-      }
-
-      const activeBox = CFG.STREAK_BOXES.find((b) => b.tier === this.giftSelectedTier) || CFG.STREAK_BOXES[0];
-      const actor = $('gift-actor');
-      actor.classList.remove('is-charging', 'is-opened');
-      $('gift-stage-base').src = activeBox.base;
-      $('gift-stage-lid').src = activeBox.lid;
-      $('gift-reward-popup').hidden = true;
-
-      const grid = $('gift-ladder-grid');
-      grid.innerHTML = '';
-      CFG.STREAK_BOXES.forEach((box) => {
-        const isReady = sb.unclaimedTiers.includes(box.tier);
-        const isClaimed = sb.claimedTiers.includes(box.tier);
-        const isSel = box.tier === this.giftSelectedTier;
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = `gift-tier-card${isSel ? ' is-selected' : ''}${isReady ? ' is-ready' : ''}${isClaimed ? ' is-claimed' : ''}`;
-        card.innerHTML = `
-          <div class="streak-mini-stack">
-            <img class="sm-base" src="${box.base}" alt="" width="30" height="30">
-            <img class="sm-lid" src="${box.lid}" alt="" width="28" height="28">
-          </div>
-          <span>${box.tier}胜</span>
-        `;
-        card.addEventListener('click', () => {
-          this.giftSelectedTier = box.tier;
-          this.renderGiftModal();
-        });
-        grid.appendChild(card);
-      });
-
-      const openBtn = $('btn-gift-open-action');
-      const ready = sb.unclaimedTiers.includes(activeBox.tier);
-      const claimed = sb.claimedTiers.includes(activeBox.tier);
-      if (ready) {
-        openBtn.disabled = false;
-        openBtn.textContent = `🎁 弹盖开启【${activeBox.name}】(+${activeBox.coins}币${activeBox.jokers ? ` +${activeBox.jokers}万能卡` : ''})`;
-      } else if (claimed) {
-        openBtn.disabled = true;
-        openBtn.textContent = `✓ 【${activeBox.name}】已开启`;
-      } else {
-        openBtn.disabled = false;
-        openBtn.textContent = `✨ 预览【${activeBox.name}】开箱动画 (需 ${activeBox.tier} 连胜解锁)`;
+      // Re-promote Praise Capsule Toast above Victory modal top-layer if active
+      const praiseEl = $('praise-toast');
+      if (praiseEl && !praiseEl.hidden && typeof praiseEl.showPopover === 'function') {
+        try { praiseEl.hidePopover(); praiseEl.showPopover(); } catch (_) {}
       }
     }
 
-    openSelectedGiftBox() {
-      const sb = storage.state.streakBox;
-      const box = CFG.STREAK_BOXES.find((b) => b.tier === this.giftSelectedTier) || CFG.STREAK_BOXES[0];
-      const isReady = sb.unclaimedTiers.includes(box.tier);
-
-      const actor = $('gift-actor');
-      actor.classList.remove('is-charging', 'is-opened');
-      void actor.offsetWidth;
-      actor.classList.add('is-charging');
-      sound.play('gift_open');
-      haptics.trigger('light', 'gift_open');
-
-      setTimeout(() => {
-        actor.classList.remove('is-charging');
-        actor.classList.add('is-opened');
-        const pop = $('gift-reward-popup');
-        if (isReady) {
-          storage.claimStreakBox(box.tier);
-          sound.play('audio_collect_coins');
-          pop.textContent = `🪙 +${box.coins} 金币${box.jokers ? ` · 🃏 +${box.jokers} 万能卡` : ''}`;
-          pop.hidden = false;
-          this.renderHome();
-          setTimeout(() => this.renderGiftModal(), 950);
-        } else {
-          pop.textContent = `预览：+${box.coins} 金币${box.jokers ? ` · +${box.jokers} 万能卡` : ''}`;
-          pop.hidden = false;
-        }
-      }, 240);
+    _refreshVictoryXpDisplay(xpInfo) {
+      const prog = storage.getXpProgress();
+      $('vic-level-pill').textContent = xpInfo && xpInfo.leveledUp ? `UP! Lv.${prog.level}` : `Lv.${prog.level}`;
+      $('vic-xp-fill').style.width = `${prog.pct}%`;
+      $('vic-xp-detail').textContent = `${prog.xp} / ${prog.xpReq} XP · 升至 Lv.${prog.level + 1} 免费解锁俱乐部主题`;
     }
 
-    // ==================== DAILY CHALLENGE CALENDAR & 4 TROPHIES ====================
+    // ==================== MODALS RENDERING (DAILY, PUZZLE, THEMES, STATS, SETTINGS, IAA) ====================
     renderDailyModal() {
       const y = this.calYear;
-      const m = this.calMonth; // 0..11
+      const m = this.calMonth;
       const ym = `${y}-${String(m + 1).padStart(2, '0')}`;
       $('daily-month-label').textContent = `${y}年${m + 1}月`;
       $('cal-cur-ym').textContent = ym;
@@ -1929,44 +1924,37 @@ window.SolitaireApp = window.SolitaireApp || {};
       $('daily-month-progress').textContent = `本月已胜 ${monthWins} / ${daysInMonth} 天`;
       $('daily-trophy-bar').style.width = `${Math.min(100, Math.round((monthWins / daysInMonth) * 100))}%`;
 
-      // Render 4-Tier Monthly Crown Trophies (3 / 10 / 20 / 31)
-      const tRow = $('daily-trophy-row');
-      tRow.innerHTML = '';
+      const row = $('daily-trophy-row');
+      row.innerHTML = '';
       CFG.DAILY_TROPHIES.forEach((t) => {
-        const reqDays = t.tier === 4 ? daysInMonth : t.days;
-        const earned = monthWins >= reqDays;
+        const req = t.tier === 4 ? daysInMonth : t.days;
+        const earned = monthWins >= req;
         const div = document.createElement('div');
         div.className = `daily-trophy-item${earned ? ' is-earned' : ''}`;
         div.innerHTML = `
-          <img src="${t.icon}" alt="${t.name}" width="42" height="42">
+          <img src="${t.icon}" alt="${t.name}" width="40" height="40">
           <strong>${t.name}</strong>
-          <span>${reqDays}天 · +${t.coins}币</span>
+          <span>${req}天 · +${t.xpBonus}XP</span>
         `;
-        tRow.appendChild(div);
+        row.appendChild(div);
       });
 
-      // Render Calendar Grid
       const grid = $('cal-grid');
       grid.innerHTML = '';
       const firstDay = new Date(y, m, 1).getDay();
       const todayStr = todayIso();
-
       for (let i = 0; i < firstDay; i++) {
-        const empty = document.createElement('div');
-        empty.className = 'cal-cell is-empty';
-        grid.appendChild(empty);
+        const e = document.createElement('div');
+        e.className = 'cal-cell is-empty';
+        grid.appendChild(e);
       }
-
       for (let day = 1; day <= daysInMonth; day++) {
         const dStr = `${ym}-${String(day).padStart(2, '0')}`;
         const isFuture = dStr > todayStr;
         const isDone = !!completed[dStr];
-        const isToday = dStr === todayStr;
-        const isSel = dStr === this.calSelectedDate;
-
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `cal-cell${isFuture ? ' is-future' : ''}${isDone ? ' is-done' : ''}${isToday ? ' is-today' : ''}${isSel ? ' is-selected' : ''}`;
+        btn.className = `cal-cell${isFuture ? ' is-future' : ''}${isDone ? ' is-done' : ''}${dStr === todayStr ? ' is-today' : ''}${dStr === this.calSelectedDate ? ' is-selected' : ''}`;
         btn.textContent = String(day);
         btn.disabled = isFuture;
         if (!isFuture) {
@@ -1979,25 +1967,21 @@ window.SolitaireApp = window.SolitaireApp || {};
       }
 
       const selDone = !!completed[this.calSelectedDate];
-      const isPast = this.calSelectedDate < todayStr;
       $('daily-selected-info').textContent = selDone
-        ? `${this.calSelectedDate} · 已获得每日皇冠 👑 (可重玩)`
-        : (isPast ? `${this.calSelectedDate} · 历史日期，支持免费重打或视频补签` : `${this.calSelectedDate} · 今日专属确定性活局`);
-      $('btn-daily-play').textContent = isPast && !selDone ? '补打该日牌局' : '开始挑战';
+        ? `${this.calSelectedDate} · 已完成每日挑战 👑`
+        : `${this.calSelectedDate} · 点击开始挑战或观看激励视频补签`;
     }
 
-    // ==================== 3-ACT JIGSAW PUZZLE (3x3 / 6x6 / 8x8) ====================
     renderPuzzleModal() {
       const actCfg = CFG.PUZZLE_ACTS.find((a) => a.act === this.puzzleViewAct) || CFG.PUZZLE_ACTS[0];
-      document.querySelectorAll('[data-puzzle-act]').forEach((btn) => {
-        btn.classList.toggle('is-active', parseInt(btn.dataset.puzzleAct, 10) === actCfg.act);
+      document.querySelectorAll('[data-puzzle-act]').forEach((b) => {
+        b.classList.toggle('is-active', parseInt(b.dataset.puzzleAct, 10) === actCfg.act);
       });
-
       const unlocked = storage.state.puzzle.unlocked[actCfg.act] || [];
       const done = unlocked.length >= actCfg.totalPieces;
       $('puzzle-act-name').textContent = `${actCfg.title} (${actCfg.grid}×${actCfg.grid})`;
-      $('puzzle-act-progress').textContent = `已收集 ${unlocked.length} / ${actCfg.totalPieces} 块 · 通关奖 +${actCfg.rewardCoins}金币 +${actCfg.rewardJokers}万能卡`;
-      $('puzzle-act-badge').textContent = done ? '已集齐 🎉' : `剩余 ${actCfg.totalPieces - unlocked.length} 块`;
+      $('puzzle-act-progress').textContent = `已收集 ${unlocked.length} / ${actCfg.totalPieces} 块 · 奖励：${actCfg.rewardLabel}`;
+      $('puzzle-act-badge').textContent = done ? '已完工 🎉' : `余 ${actCfg.totalPieces - unlocked.length} 块`;
 
       const gridEl = $('puzzle-grid');
       gridEl.dataset.grid = String(actCfg.grid);
@@ -2012,147 +1996,128 @@ window.SolitaireApp = window.SolitaireApp || {};
         const isUnlocked = unlocked.includes(i);
         const cell = document.createElement('div');
         cell.className = `puzzle-cell ${isUnlocked ? 'is-unlocked' : 'is-locked'}`;
-        // Unlocked uses crisp 768x768 HD artwork; Locked uses authentic 13x13 pixelated mosaic (Spec 4.4)
         cell.style.backgroundImage = `url('${isUnlocked ? actCfg.art : actCfg.mosaic}')`;
         cell.style.backgroundSize = `${n * 100}% ${n * 100}%`;
-        const posX = n > 1 ? (col / (n - 1)) * 100 : 0;
-        const posY = n > 1 ? (row / (n - 1)) * 100 : 0;
-        cell.style.backgroundPosition = `${posX}% ${posY}%`;
+        cell.style.backgroundPosition = `${n > 1 ? (col / (n - 1)) * 100 : 0}% ${n > 1 ? (row / (n - 1)) * 100 : 0}%`;
         gridEl.appendChild(cell);
       }
-
-      $('btn-puzzle-reveal-one').disabled = done;
-      $('btn-puzzle-reveal-one').textContent = done ? '✓ 本幕拼图已完成' : '🧩 放入 1 块拼图 (20金币)';
+      $('btn-puzzle-rv-double').disabled = done;
     }
 
-    // ==================== APPEARANCE THEME SHOP ====================
-    renderShop() {
+    renderThemesModal() {
       const st = storage.state;
-      $('shop-coins-val').textContent = String(st.coins);
-      document.querySelectorAll('[data-shop-tab]').forEach((btn) => {
-        btn.classList.toggle('is-active', btn.dataset.shopTab === this.shopTab);
+      const prog = storage.getXpProgress();
+      $('theme-xp-lvl').textContent = `Lv.${prog.level}`;
+      $('theme-xp-desc').textContent = `${prog.xp}/${prog.xpReq} XP · 100% IAA 零内购，升级或激励视频免费解锁`;
+
+      document.querySelectorAll('[data-theme-tab]').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.themeTab === this.themeTab);
       });
 
-      const grid = $('shop-grid');
+      const grid = $('theme-grid');
       grid.innerHTML = '';
 
-      if (this.shopTab === 'bg') {
-        CFG.BACKGROUNDS.forEach((bg) => {
-          const unlocked = st.unlockedBgs.includes(bg.id);
-          const equipped = st.settings.bgId === bg.id;
-          const card = document.createElement('div');
-          card.className = `shop-item${equipped ? ' is-equipped' : ''}`;
-          card.innerHTML = `
-            <img class="shop-preview-bg" src="${bg.src}" alt="${bg.name}" width="160" height="106">
-            <div class="shop-item-name">${bg.name}</div>
-            <div class="shop-item-sub">${bg.subtitle}</div>
-            <button type="button" class="shop-item-btn">${
-              equipped ? '✓ 使用中' : (unlocked ? '点击装备' : (bg.unlockType === 'ad' ? '🎬 视频解锁' : `🪙 ${bg.cost} 解锁`))
-            }</button>
+      if (this.themeTab === 'bg') {
+        CFG.TABLE_THEMES.forEach((t) => {
+          const unlocked = st.unlockedThemes.includes(t.id) || t.unlockType === 'free' || (t.unlockLevel && st.level >= t.unlockLevel);
+          const equipped = st.settings.themeId === t.id;
+          const swatchBg = t.mode === 'solid'
+            ? t.solidHex
+            : (t.mode === 'light_custom'
+              ? 'linear-gradient(180deg, rgba(0,0,0,0.36), #D8CEBC 25%, #D8CEBC 75%, rgba(0,0,0,0.36))'
+              : `radial-gradient(circle, rgb(${t.centerTargetRgb.join(',')}) 15%, rgb(${t.edgeTargetRgb.join(',')}) 100%)`);
+
+          const item = document.createElement('div');
+          item.className = `theme-item${equipped ? ' is-equipped' : ''}`;
+          item.dataset.themeId = t.id;
+          item.innerHTML = `
+            <div class="theme-swatch" style="background: ${swatchBg};"></div>
+            <div class="theme-name">${t.name}</div>
+            <div class="theme-sub">${t.subtitle}</div>
+            <div class="theme-badge">${equipped ? '✓ 使用中' : (unlocked ? '点击装备' : (t.unlockType === 'rv' ? '🎬 激励解锁' : `Lv.${t.unlockLevel} 或 🎬 解锁`))}</div>
           `;
-          card.addEventListener('click', () => this._handleShopSelect('bg', bg, unlocked));
-          grid.appendChild(card);
+          item.addEventListener('click', () => this._selectTheme('bg', t, unlocked));
+          grid.appendChild(item);
         });
-      } else if (this.shopTab === 'back') {
+      } else if (this.themeTab === 'back') {
         CFG.CARD_BACKS.forEach((bk) => {
-          const unlocked = st.unlockedBacks.includes(bk.id);
+          const unlocked = st.unlockedBacks.includes(bk.id) || bk.unlockType === 'free' || (bk.unlockLevel && st.level >= bk.unlockLevel);
           const equipped = st.settings.backId === bk.id;
-          const card = document.createElement('div');
-          card.className = `shop-item${equipped ? ' is-equipped' : ''}`;
-          card.innerHTML = `
-            <img class="shop-preview-back" src="${bk.src}" alt="${bk.name}" width="72" height="108">
-            <div class="shop-item-name">${bk.name}</div>
-            <div class="shop-item-sub">${bk.subtitle}</div>
-            <button type="button" class="shop-item-btn">${
-              equipped ? '✓ 使用中' : (unlocked ? '点击装备' : (bk.unlockType === 'ad' ? '🎬 视频解锁' : `🪙 ${bk.cost} 解锁`))
-            }</button>
+          const item = document.createElement('div');
+          item.className = `theme-item${equipped ? ' is-equipped' : ''}`;
+          item.innerHTML = `
+            <img class="theme-back-img" src="${bk.src}" alt="${bk.name}" width="66" height="94">
+            <div class="theme-name">${bk.name}</div>
+            <div class="theme-sub">${bk.subtitle}</div>
+            <div class="theme-badge">${equipped ? '✓ 使用中' : (unlocked ? '点击装备' : '🎬 激励解锁')}</div>
           `;
-          card.addEventListener('click', () => this._handleShopSelect('back', bk, unlocked));
-          grid.appendChild(card);
+          item.addEventListener('click', () => this._selectTheme('back', bk, unlocked));
+          grid.appendChild(item);
         });
       } else {
         CFG.CARD_FACES.forEach((fc) => {
           const equipped = st.settings.cardFace === fc.id;
-          const isBig = fc.id === 'bigfont';
-          const card = document.createElement('div');
-          card.className = `shop-item${equipped ? ' is-equipped' : ''}`;
-          card.innerHTML = `
-            <div class="shop-face-preview">
-              <div class="mini-demo-card${isBig ? ' is-big' : ''}" style="color: ${isBig ? '#ED0012' : '#D70C17'};">
-                <div class="mdc-top"><span>Q</span><span>♥</span></div>
-                <img src="${CFG.COURT_ART.red_12}" alt="红桃Q" width="52" height="54">
+          const isX = fc.id === 'xlarge';
+          const item = document.createElement('div');
+          item.className = `theme-item${equipped ? ' is-equipped' : ''}`;
+          item.innerHTML = `
+            <div class="theme-face-preview">
+              <div class="mini-card${isX ? ' is-xlarge' : ''}" style="color: #C20005;">
+                <div class="mini-card-top"><span>Q</span><span>♥</span></div>
+                <img src="${CFG.COURT_ART.red_12}" alt="红桃Q" width="50" height="52">
               </div>
-              <div class="mini-demo-card${isBig ? ' is-big' : ''}" style="color: ${isBig ? '#191919' : '#0A0A0A'};">
-                <div class="mdc-top"><span>K</span><span>♠</span></div>
-                <img src="${CFG.COURT_ART.black_13}" alt="黑桃K" width="52" height="54">
+              <div class="mini-card${isX ? ' is-xlarge' : ''}" style="color: #262324;">
+                <div class="mini-card-top"><span>K</span><span>♠</span></div>
+                <img src="${CFG.COURT_ART.black_13}" alt="黑桃K" width="50" height="52">
               </div>
             </div>
-            <div class="shop-item-name">${fc.name}</div>
-            <div class="shop-item-sub">${fc.subtitle}</div>
-            <button type="button" class="shop-item-btn">${equipped ? '✓ 使用中' : '一键切换'}</button>
+            <div class="theme-name">${fc.name}</div>
+            <div class="theme-sub">${fc.subtitle}</div>
+            <div class="theme-badge">${equipped ? '✓ 使用中' : '一键免费切换'}</div>
           `;
-          card.addEventListener('click', () => {
+          item.addEventListener('click', () => {
             st.settings.cardFace = fc.id;
             storage.save();
-            this._applyAllSettingsToDOM();
-            if (!this.viewGame.hidden) this.renderBoard();
-            this.renderShop();
+            this._applyThemeAndSettings();
+            this.renderBoard();
+            this.renderThemesModal();
             this.showToast(`已切换为【${fc.name}】`);
           });
-          grid.appendChild(card);
+          grid.appendChild(item);
         });
       }
     }
 
-    _handleShopSelect(type, item, unlocked) {
+    _selectTheme(kind, obj, unlocked) {
       const st = storage.state;
-      const unlockList = type === 'bg' ? st.unlockedBgs : st.unlockedBacks;
-      const equipKey = type === 'bg' ? 'bgId' : 'backId';
-
+      const list = kind === 'bg' ? st.unlockedThemes : st.unlockedBacks;
+      const key = kind === 'bg' ? 'themeId' : 'backId';
       if (unlocked) {
-        st.settings[equipKey] = item.id;
+        if (!list.includes(obj.id)) list.push(obj.id);
+        st.settings[key] = obj.id;
         storage.save();
-        this._applyAllSettingsToDOM();
-        if (!this.viewGame.hidden) this.renderBoard();
-        this.renderShop();
-        this.showToast(`已装备【${item.name}】`);
+        this._applyThemeAndSettings();
+        this.renderBoard();
+        this.renderThemesModal();
+        this.showToast(`已装备【${obj.name}】`);
         return;
       }
-
-      if (item.unlockType === 'ad') {
-        this.closeDialog('dlg-shop');
-        this.playRewardedVideo('theme_unlock', `解锁主题【${item.name}】`, () => {
-          if (!unlockList.includes(item.id)) unlockList.push(item.id);
-          st.settings[equipKey] = item.id;
-          storage.save();
-          this._applyAllSettingsToDOM();
-          if (!this.viewGame.hidden) this.renderBoard();
-          this.renderShop();
-          this.openDialog('dlg-shop');
-          this.showToast(`🎉 已解锁并装备【${item.name}】！`);
-        });
-      } else {
-        if (st.coins < item.cost) {
-          this.showToast(`金币不足 ${item.cost}，可点击右上角免费领币！`);
-          return;
-        }
-        st.coins -= item.cost;
-        unlockList.push(item.id);
-        st.settings[equipKey] = item.id;
+      this.closeDialog('dlg-themes');
+      this.playRewardedVideo('rv_theme_unlock', `免费解锁【${obj.name}】`, () => {
+        if (!list.includes(obj.id)) list.push(obj.id);
+        st.settings[key] = obj.id;
         storage.save();
-        sound.play('audio_collect_coins');
-        this._applyAllSettingsToDOM();
-        if (!this.viewGame.hidden) this.renderBoard();
-        this.renderHome();
-        this.renderShop();
-        this.showToast(`🎉 购买并装备【${item.name}】！`);
-      }
+        this._applyThemeAndSettings();
+        this.renderBoard();
+        this.renderThemesModal();
+        this.openDialog('dlg-themes');
+        this.showToast(`🎉 已通过激励视频免费解锁并装备【${obj.name}】`);
+      });
     }
 
-    // ==================== 17-METRIC STATS & SETTINGS & MONETIZATION ====================
-    renderStats() {
-      document.querySelectorAll('[data-stats-mode]').forEach((btn) => {
-        btn.classList.toggle('is-active', parseInt(btn.dataset.statsMode, 10) === this.statsMode);
+    renderStatsModal() {
+      document.querySelectorAll('[data-stats-mode]').forEach((b) => {
+        b.classList.toggle('is-active', parseInt(b.dataset.statsMode, 10) === this.statsMode);
       });
       const rows = storage.getFormattedStats(this.statsMode);
       const list = $('stats-list');
@@ -2165,71 +2130,78 @@ window.SolitaireApp = window.SolitaireApp || {};
       });
     }
 
-    renderSettings() {
+    renderSettingsModal() {
       const s = storage.state.settings;
       $('set-draw3').checked = s.drawCount === 3;
-      document.querySelectorAll('[data-scoremode]').forEach((btn) => {
-        btn.classList.toggle('is-active', btn.dataset.scoremode === s.scoreMode);
+      $('set-d1-show3').checked = !!s.draw1Show3Waste;
+      document.querySelectorAll('[data-scoremode]').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.scoremode === s.scoreMode);
       });
-      const cumBar = $('set-vegas-cum-bar');
-      cumBar.hidden = s.scoreMode !== 'vegas_cumulative';
+      $('set-vegas-cum-bar').hidden = s.scoreMode !== 'vegas_cumulative';
       const cumVal = storage.getStatBucket(s.drawCount).vegasCumCurrent;
       $('set-vegas-cum-val').textContent = cumVal < 0 ? `-$${Math.abs(cumVal)}` : `$${cumVal}`;
 
-      $('set-bigfont').checked = s.cardFace === 'bigfont';
+      $('set-xlarge').checked = s.cardFace === 'xlarge';
       $('set-lefthand').checked = !!s.leftHand;
       $('set-quickplay').checked = !!s.quickPlay;
-      $('set-autocollect').checked = s.autoCollect === 'auto';
-      $('set-autoshrink').checked = !!s.autoShrink;
-      $('set-autohints').checked = !!s.autoHints;
-      $('set-jokerbtn').checked = !!s.showJokerBtn;
       $('set-showtimer').checked = !!s.showTimer;
+      $('set-victoryanim').checked = !!s.victoryAnim;
       $('set-sound').checked = !!s.sound;
       $('set-haptics').checked = !!s.haptics;
 
       const hst = haptics.getStatus();
-      $('set-haptic-telemetry').textContent = `触觉节流器：${hst.throttleMs}ms 最小间隔 · 已触发 ${hst.totalFired} 次 / 节流拦截 ${hst.totalThrottled} 次`;
+      $('set-haptic-telemetry').textContent = `9级触觉引擎 (${hst.levelCount}档)：${hst.enabled ? '开启' : '待机'} · 已触发 ${hst.totalFired} 次`;
     }
 
-    renderMonetizationModal() {
-      const snap = monetization.getSnapshot();
-      $('mon-dual-lock').textContent = snap.interstitialUnlocked ? '🔓 已解锁' : '🔒 新手保护中';
-      $('mon-dual-detail').textContent = `胜 ${snap.totalWins}/3 AND 时长 ${snap.totalPlaySeconds}/600s`;
+    renderIaaModal() {
+      const snap = iaa.getSnapshot();
+      $('iaa-banner-prefetch').textContent = snap.bannerPrefetched
+        ? '✅ 已就绪 (≥10s)'
+        : `⏳ 倒计时 ${snap.bannerPrefetchRemSec}s / 10s`;
+      $('iaa-inter-prefetch').textContent = snap.interstitialPrefetched
+        ? '✅ 已就绪 (≥120s)'
+        : `⏳ 倒计时 ${snap.interstitialPrefetchRemSec}s / 120s`;
+      $('iaa-banner-tier').textContent = `${snap.bannerState.designPx} px (${snap.bannerState.tier})`;
 
-      $('mon-banner-lock').textContent = snap.removeAds
-        ? '🚫 已移除 (去广告)'
-        : (snap.bannerState.visible ? '✅ 50dp 激活' : '🔒 新手保护中');
-      $('mon-banner-detail').textContent = snap.bannerState.reason;
-
-      $('mon-cooldown-val').textContent = `${snap.cooldownRemainingSec}s`;
-      $('mon-removeads-val').textContent = snap.removeAds ? '✅ 永久去广告' : '未购买';
-      $('mon-iap-note').textContent = snap.hasPaidOtherIap
-        ? '已购金币包 (不免被动广告) · 激励视频完整保留'
-        : '激励视频零锁，去广告后仍完整保留';
-
-      $('btn-mon-toggle-noads').textContent = snap.removeAds
-        ? '🔄 恢复广告态 (模拟器调试)'
-        : '💎 模拟购买永久去广告 ($6.99)';
-
-      const rList = $('mon-rewarded-list');
-      rList.innerHTML = '';
-      snap.rewardedPlacements.forEach((p) => {
-        const li = document.createElement('li');
-        li.innerHTML = `<span>${p.name}</span><span>✅ 始终可用</span>`;
-        rList.appendChild(li);
+      const curOverride = storage.state.settings.bannerTierOverride || 'auto';
+      document.querySelectorAll('[data-banner-mode]').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.bannerMode === curOverride);
       });
 
-      const logList = $('mon-log-list');
-      logList.innerHTML = '';
+      const t = snap.cooldownTuple;
+      $('iaa-tuple-summary').textContent = `冷却4元组：新手免期 ${t.newbieGraceGames}局 · 过渡 ${t.transitionGames}局(${t.transitionCooldownSec}s) · 稳态 ${t.steadyCooldownSec}s`;
+      $('iaa-phase-status').textContent = `当前阶段：${snap.phaseInfo.label} · 剩余冷却 ${snap.cooldownRemainingSec}s · 已运行 ${snap.sessionElapsedSec}s`;
+
+      const c = snap.counters7D;
+      const items7D = [
+        ['1. 新局数', c.newGames],
+        ['2. 胜局数', c.wins],
+        ['3. 负局数', c.losses],
+        ['4. 重开数', c.replays],
+        ['5. 激励展示数', c.rewardedShown],
+        ['6. 赢后强杀规避广告', c.forceKillAfterWin],
+        ['7. 广告期强杀', c.forceKillDuringAd],
+      ];
+      const grid7 = $('iaa-7d-grid');
+      grid7.innerHTML = '';
+      items7D.forEach(([lbl, val]) => {
+        const div = document.createElement('div');
+        div.className = 'iaa-stat';
+        div.innerHTML = `<span>${lbl}</span><strong class="tabular-num">${val}</strong>`;
+        grid7.appendChild(div);
+      });
+
+      const logEl = $('iaa-log-list');
+      logEl.innerHTML = '';
       if (!snap.log.length) {
         const li = document.createElement('li');
-        li.textContent = '暂无门控事件，点击上方按钮实时验证双锁 / 60s 冷却 / 去广告状态机。';
-        logList.appendChild(li);
+        li.textContent = '暂无门控日志，点击上方按钮实时验证 10s/120s 预取、4元组冷却与反强杀标记。';
+        logEl.appendChild(li);
       } else {
         snap.log.slice(0, 12).forEach((entry) => {
           const li = document.createElement('li');
           li.textContent = `[${entry.time}] ${entry.allowed ? '✅' : '⛔'} (${entry.placement}) ${entry.reason}`;
-          logList.appendChild(li);
+          logEl.appendChild(li);
         });
       }
     }

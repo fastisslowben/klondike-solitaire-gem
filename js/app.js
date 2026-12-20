@@ -1,6 +1,5 @@
 /**
- * Application Bootstrap for Classic Klondike Solitaire.
- * Connects Engine, UI, Persistence, Zero-BGM Audio, Haptics, and Monetization Simulator.
+ * Application Bootstrap for Classic Klondike Solitaire (Table-First, 100% IAA).
  */
 window.SolitaireApp = window.SolitaireApp || {};
 
@@ -13,19 +12,18 @@ window.SolitaireApp = window.SolitaireApp || {};
 
     ui.init();
 
-    // Expose safe QA helper on namespace for automated E2E verification of end-game flows
-    window.SolitaireApp._qaSetupNearWin = function () {
+    // Safe QA helper for deterministic end-game Auto-Complete + Cascade + XP + Praise Toast verification
+    window.SolitaireApp._qaSetupNearWin = function (elapsedSec = 85, moves = 62) {
       const DEALS = window.SolitaireApp.DEALS;
       engine.resetEmpty();
       engine.dealId = 'QA_AUTO_COMPLETE';
       engine.dealType = 'winning';
       engine.drawCount = 1;
       engine.scoreMode = 'standard';
-      engine.score = 420;
-      engine.moves = 48;
-      engine.elapsedSec = 65;
+      engine.score = 620;
+      engine.moves = moves;
+      engine.elapsedSec = elapsedSec;
       engine.timerStarted = true;
-      // Place A..10 of all 4 suits into Foundations (40 cards), and J/Q/K face-up on Tableau (12 cards)
       for (let s = 1; s <= 4; s++) {
         engine.foundations[s - 1] = [];
         for (let r = 1; r <= 10; r++) {
@@ -44,7 +42,7 @@ window.SolitaireApp = window.SolitaireApp || {};
       }
       engine.stock = [];
       engine.waste = [];
-      ui.showGameView();
+      ui.quickplayFastTestMode = true;
       ui.renderBoard();
       return engine.canAutoComplete();
     };

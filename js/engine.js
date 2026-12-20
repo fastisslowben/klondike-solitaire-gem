@@ -1,15 +1,24 @@
 /**
- * Core Klondike Solitaire Rules Engine.
- * Supports Draw 1 / Draw 3, Standard / Vegas / Vegas Cumulative scoring,
- * Vegas Stock Pass Hard Limits (D1=1 pass, D3=3 passes), Full Immutable Undo Stack,
- * Two-Pass Smart Tap Pathfinding, Heuristic Hint Solver, Auto-Complete,
- * Deadlock (No More Moves) Detection, and Purple-Gold Neon Joker Rescue.
+ * Core Klondike Solitaire Rules Engine (bot-2 Authoritative Spec Compliant).
+ * Implements:
+ *  - Draw 1 / Draw 3 rules & Draw 1 Show-Last-3-Waste support
+ *  - Exact Dual Scoring:
+ *      Standard: +10 foundation, +5 waste->tab, +5 flip down, -15 found->tab,
+ *                -100 D1 recycle, -20 D3 recycle, -2 undo, -2 every 10s, 0 hint,
+ *                Victory time bonus floor(700000 / max(t, 25)) capped at 28,000, clamped >= 0
+ *      Vegas / Vegas Cumulative: -$52 start, +$5 foundation, -$5 found->tab,
+ *                D1 strict 1 pass (no recycle), D3 strict 3 passes (max 2 recycles), allows negative
+ *  - P1–P18 Deterministic 18-Level Smart Hint Decision Tree
+ *  - Magic Wand (Face-Down Priority Extraction, fully reversible via Undo!)
+ *  - Shuffle with 33% Smart Boost (places immediately playable card into accessible slot)
+ *  - Dual-State Deadlock Detector ('no_moves' vs 'no_shuffle')
  */
 window.SolitaireApp = window.SolitaireApp || {};
 
 (function () {
   const DEALS = window.SolitaireApp.DEALS;
   const CFG = window.SolitaireApp.CONFIG;
+  const SC = CFG.SCORING;
 
   function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
@@ -24,61 +33,57 @@ window.SolitaireApp = window.SolitaireApp || {};
       this.dealId = '';
       this.dealType = 'winning'; // 'icebreaker' | 'winning' | 'random' | 'daily' | 'deadlock_demo'
       this.dailyDate = null;
+      this.isReplay = false;
       this.codes = [];
       this.drawCount = 1;
       this.scoreMode = 'standard'; // 'standard' | 'vegas' | 'vegas_cumulative'
       this.tableau = [[], [], [], [], [], [], []];
-      this.foundations = [[], [], [], []]; // Suit order assigned dynamically or 0..3
-      this.stock = []; // index 0 is next card to draw
-      this.waste = []; // last element is top interactive card
-      this.wasteFanCount = 0; // 1..3 fanned visible count in Draw 3
+      this.foundations = [[], [], [], []];
+      this.stock = [];
+      this.waste = [];
+      this.wasteFanCount = 0;
       this.score = 0;
       this.moves = 0;
       this.elapsedSec = 0;
+      this.lastDecayDecade = 0; // Tracks floor(elapsedSec / 10) for Standard -2 per 10s decay
       this.timerStarted = false;
-      this.stockPassesUsed = 0; // Incremented each time stock is emptied (pass completed)
+      this.stockPassesUsed = 0;
       this.maxStockPasses = Infinity;
-      this.comboCount = 0; // 1..13 ascending foundation sound scale
+      this.foundationStreak = 0; // 1..8 ascending harmony streak
       this.usedUndo = false;
       this.undoCount = 0;
-      this.consecutiveUndos = 0;
       this.hintCount = 0;
-      this.jokersUsed = 0;
+      this.wandsUsed = 0;
+      this.shufflesUsed = 0;
       this.undoStack = [];
       this.won = false;
       this.puzzleTokensCollected = 0;
-      this.showUndoGuide = false;
-      this.showJokerHint = false;
-      this.recentMoves = [];
-      this.hasMovedOnce = false;
     }
 
-    startDeal({ deal, drawCount = 1, scoreMode = 'standard', dealType = 'winning', dailyDate = null }) {
+    startDeal({ deal, drawCount = 1, scoreMode = 'standard', dealType = 'winning', dailyDate = null, isReplay = false }) {
       this.resetEmpty();
       this.dealId = deal.dealId;
       this.dealType = dealType;
       this.dailyDate = dailyDate;
+      this.isReplay = !!isReplay;
       this.codes = [...deal.codes];
       this.drawCount = drawCount === 3 ? 3 : 1;
       this.scoreMode = scoreMode;
 
-      // Spec Section 5.2: Vegas initial score & strict stock pass limits
       if (this.scoreMode === 'vegas' || this.scoreMode === 'vegas_cumulative') {
-        this.score = -52;
-        this.maxStockPasses = this.drawCount === 3 ? 3 : 1;
+        this.score = SC.VEGAS_INIT; // -$52
+        this.maxStockPasses = this.drawCount === 3 ? SC.VEGAS_D3_PASSES : SC.VEGAS_D1_PASSES;
       } else {
         this.score = 0;
         this.maxStockPasses = Infinity;
       }
 
-      // Spec Section 6.2: Triangular deal 0..27 -> Tableau[0..6], 28..51 -> Stock (first pop = codes[28])
       let idx = 0;
       for (let c = 0; c < 7; c++) {
         const col = [];
         for (let r = 0; r <= c; r++) {
           const card = DEALS.decodeCardValue(this.codes[idx++]);
           card.faceUp = r === c;
-          // Place subtle puzzle fragment tokens on 2 strategic cards
           if ((c === 3 && r === 2) || (c === 5 && r === 4)) {
             card.hasPuzzleToken = true;
           }
@@ -101,6 +106,7 @@ window.SolitaireApp = window.SolitaireApp || {};
         dealId: this.dealId,
         dealType: this.dealType,
         dailyDate: this.dailyDate,
+        isReplay: this.isReplay,
         codes: [...this.codes],
         drawCount: this.drawCount,
         scoreMode: this.scoreMode,
@@ -112,17 +118,19 @@ window.SolitaireApp = window.SolitaireApp || {};
         score: this.score,
         moves: this.moves,
         elapsedSec: this.elapsedSec,
+        lastDecayDecade: this.lastDecayDecade,
         timerStarted: this.timerStarted,
         stockPassesUsed: this.stockPassesUsed,
         maxStockPasses: this.maxStockPasses === Infinity ? null : this.maxStockPasses,
-        comboCount: this.comboCount,
+        foundationStreak: this.foundationStreak,
         usedUndo: this.usedUndo,
         undoCount: this.undoCount,
         hintCount: this.hintCount,
-        jokersUsed: this.jokersUsed,
+        wandsUsed: this.wandsUsed,
+        shufflesUsed: this.shufflesUsed,
         won: this.won,
         puzzleTokensCollected: this.puzzleTokensCollected,
-        undoStack: deepClone(this.undoStack.slice(-60)), // Keep last 60 full undo frames
+        undoStack: deepClone(this.undoStack.slice(-60)),
       };
     }
 
@@ -132,6 +140,7 @@ window.SolitaireApp = window.SolitaireApp || {};
       this.dealId = snap.dealId || 'RESTORED';
       this.dealType = snap.dealType || 'winning';
       this.dailyDate = snap.dailyDate || null;
+      this.isReplay = !!snap.isReplay;
       this.codes = snap.codes || [];
       this.drawCount = snap.drawCount === 3 ? 3 : 1;
       this.scoreMode = snap.scoreMode || 'standard';
@@ -139,18 +148,20 @@ window.SolitaireApp = window.SolitaireApp || {};
       this.foundations = deepClone(snap.foundations);
       this.stock = deepClone(snap.stock);
       this.waste = deepClone(snap.waste);
-      this.wasteFanCount = snap.wasteFanCount || Math.min(this.drawCount, this.waste.length);
+      this.wasteFanCount = snap.wasteFanCount || Math.min(3, this.waste.length);
       this.score = snap.score || 0;
       this.moves = snap.moves || 0;
       this.elapsedSec = snap.elapsedSec || 0;
+      this.lastDecayDecade = snap.lastDecayDecade || Math.floor(this.elapsedSec / SC.STD_TIME_DECAY_EVERY_SEC);
       this.timerStarted = !!snap.timerStarted;
       this.stockPassesUsed = snap.stockPassesUsed || 0;
       this.maxStockPasses = snap.maxStockPasses === null || snap.maxStockPasses === undefined ? Infinity : snap.maxStockPasses;
-      this.comboCount = snap.comboCount || 0;
+      this.foundationStreak = snap.foundationStreak || 0;
       this.usedUndo = !!snap.usedUndo;
       this.undoCount = snap.undoCount || 0;
       this.hintCount = snap.hintCount || 0;
-      this.jokersUsed = snap.jokersUsed || 0;
+      this.wandsUsed = snap.wandsUsed || 0;
+      this.shufflesUsed = snap.shufflesUsed || 0;
       this.won = !!snap.won;
       this.puzzleTokensCollected = snap.puzzleTokensCollected || 0;
       this.undoStack = deepClone(snap.undoStack || []);
@@ -167,7 +178,7 @@ window.SolitaireApp = window.SolitaireApp || {};
         score: this.score,
         moves: this.moves,
         stockPassesUsed: this.stockPassesUsed,
-        comboCount: this.comboCount,
+        foundationStreak: this.foundationStreak,
         puzzleTokensCollected: this.puzzleTokensCollected,
       });
       if (this.undoStack.length > 150) this.undoStack.shift();
@@ -175,9 +186,34 @@ window.SolitaireApp = window.SolitaireApp || {};
 
     _addScore(delta) {
       this.score += delta;
+      // Standard mode strictly clamped >= 0 (Spec 6.2); Vegas allows negative
       if (this.scoreMode === 'standard' && this.score < 0) {
         this.score = 0;
       }
+    }
+
+    /**
+     * Spec 6.2 & VFX 6.1: Standard time decay (-2 every 10 seconds, silently, clamped >= 0)
+     */
+    tickSecond() {
+      if (!this.timerStarted || this.won) return false;
+      this.elapsedSec += 1;
+      if (this.scoreMode === 'standard') {
+        const decade = Math.floor(this.elapsedSec / SC.STD_TIME_DECAY_EVERY_SEC);
+        if (decade > this.lastDecayDecade) {
+          const steps = decade - this.lastDecayDecade;
+          this.lastDecayDecade = decade;
+          this._addScore(steps * SC.STD_TIME_DECAY_PTS); // -2 per 10s
+          return true;
+        }
+      }
+      return false;
+    }
+
+    computeVictoryTimeBonus(sec = this.elapsedSec) {
+      if (this.scoreMode !== 'standard') return 0;
+      const denom = Math.max(Math.floor(sec), SC.STD_TIME_BONUS_MIN_SEC); // max(t, 25) -> max 28,000
+      return Math.floor(SC.STD_TIME_BONUS_NUM / denom);
     }
 
     canPlaceOnFoundation(card, fIdx) {
@@ -201,7 +237,6 @@ window.SolitaireApp = window.SolitaireApp || {};
 
     canRecycleStock() {
       if (this.stock.length > 0 || this.waste.length === 0) return false;
-      // If maxStockPasses = 1 (Vegas Draw 1), after emptying stock once (stockPassesUsed === 1), cannot recycle!
       return this.stockPassesUsed < this.maxStockPasses;
     }
 
@@ -216,10 +251,6 @@ window.SolitaireApp = window.SolitaireApp || {};
       if (this.stock.length > 0) {
         this._pushUndoFrame();
         this.timerStarted = true;
-        this.hasMovedOnce = true;
-        this.consecutiveUndos = 0;
-        this.showUndoGuide = false;
-
         const count = Math.min(this.drawCount, this.stock.length);
         const drawn = [];
         for (let i = 0; i < count; i++) {
@@ -228,57 +259,47 @@ window.SolitaireApp = window.SolitaireApp || {};
           this.waste.push(card);
           drawn.push(card);
         }
-        this.wasteFanCount = count;
+        this.wasteFanCount = this.drawCount === 3 ? count : Math.min(3, this.waste.length);
         this.moves += 1;
+        this.foundationStreak = 0;
 
-        // If stock just became empty, count 1 full pass completed
         if (this.stock.length === 0) {
           this.stockPassesUsed += 1;
         }
-        this._updateGuidesAfterMove('draw');
         return { ok: true, action: 'draw', cards: drawn };
       }
 
-      // Stock is empty: attempt recycle
-      if (this.waste.length === 0) {
-        return { ok: false, reason: 'empty' };
-      }
+      if (this.waste.length === 0) return { ok: false, reason: 'empty' };
       if (!this.canRecycleStock()) {
         return {
           ok: false,
           reason: 'vegas_limit_reached',
           message: this.drawCount === 1
-            ? '维加斯翻 1 张模式仅允许翻阅发牌堆 1 轮'
-            : '维加斯翻 3 张模式仅允许翻阅发牌堆 3 轮',
+            ? '维加斯抽 1 模式严格限翻牌库 1 轮（禁止重翻）'
+            : '维加斯抽 3 模式严格限翻牌库 3 轮（最多重翻 2 次）',
         };
       }
 
       this._pushUndoFrame();
       this.timerStarted = true;
-      this.hasMovedOnce = true;
-      this.consecutiveUndos = 0;
       this.stock = this.waste.map((c) => ({ ...c, faceUp: false }));
       this.waste = [];
       this.wasteFanCount = 0;
       this.moves += 1;
-      if (this.scoreMode === 'standard' && this.drawCount === 1) {
-        this._addScore(-100);
+      this.foundationStreak = 0;
+      if (this.scoreMode === 'standard') {
+        // Spec 6.2: Draw-1 recycle = -100, Draw-3 recycle = -20
+        this._addScore(this.drawCount === 3 ? SC.STD_RECYCLE_D3 : SC.STD_RECYCLE_D1);
       }
-      this._updateGuidesAfterMove('recycle');
       return { ok: true, action: 'recycle' };
     }
 
-    /**
-     * Execute a validated card move.
-     * src: { zone: 'waste' | 'tableau' | 'foundation', index: number, cardIndex?: number }
-     * dst: { zone: 'tableau' | 'foundation', index: number }
-     */
     moveCards(src, dst) {
       if (this.won) return { ok: false, reason: 'already_won' };
       const moving = this.getMovableCards(src);
-      if (!moving || moving.length === 0) return { ok: false, reason: 'invalid_source' };
-
+      if (!moving || !moving.length) return { ok: false, reason: 'invalid_source' };
       const lead = moving[0];
+
       if (dst.zone === 'foundation') {
         if (moving.length !== 1) return { ok: false, reason: 'single_only_foundation' };
         if (!this.canPlaceOnFoundation(lead, dst.index)) return { ok: false, reason: 'illegal_foundation' };
@@ -288,23 +309,15 @@ window.SolitaireApp = window.SolitaireApp || {};
         return { ok: false, reason: 'invalid_dst' };
       }
 
-      // Reject same pile move
-      if (src.zone === dst.zone && src.index === dst.index) {
-        return { ok: false, reason: 'same_pile' };
-      }
+      if (src.zone === dst.zone && src.index === dst.index) return { ok: false, reason: 'same_pile' };
 
       this._pushUndoFrame();
       this.timerStarted = true;
-      this.hasMovedOnce = true;
-      this.consecutiveUndos = 0;
-      this.showUndoGuide = false;
 
-      // Remove from source
       let flippedCard = null;
       if (src.zone === 'waste') {
         this.waste.pop();
-        this.wasteFanCount = Math.max(1, Math.min(this.drawCount, this.wasteFanCount - 1, this.waste.length));
-        if (this.waste.length === 0) this.wasteFanCount = 0;
+        this.wasteFanCount = this.waste.length === 0 ? 0 : Math.max(1, Math.min(3, this.wasteFanCount - 1, this.waste.length));
       } else if (src.zone === 'foundation') {
         this.foundations[src.index].pop();
       } else if (src.zone === 'tableau') {
@@ -316,7 +329,6 @@ window.SolitaireApp = window.SolitaireApp || {};
         }
       }
 
-      // Check puzzle fragment collection
       let collectedToken = false;
       for (const c of moving) {
         if (c.hasPuzzleToken) {
@@ -331,37 +343,32 @@ window.SolitaireApp = window.SolitaireApp || {};
         collectedToken = true;
       }
 
-      // Add to destination
       if (dst.zone === 'foundation') {
         this.foundations[dst.index].push(lead);
-        this.comboCount += 1;
+        this.foundationStreak = Math.min(8, this.foundationStreak + 1);
       } else {
         this.tableau[dst.index].push(...moving);
-        this.comboCount = 0;
+        this.foundationStreak = 0;
       }
 
-      // Apply scoring rules (Spec 5.2)
+      // Exact Dual Scoring Rules (Spec 6.2)
       let scoreDelta = 0;
       if (this.scoreMode === 'standard') {
-        if (src.zone === 'waste' && dst.zone === 'tableau') scoreDelta += 5;
-        if (dst.zone === 'foundation' && src.zone !== 'foundation') scoreDelta += 10;
-        if (src.zone === 'foundation' && dst.zone === 'tableau') scoreDelta -= 15;
-        if (flippedCard) scoreDelta += 5;
+        if (src.zone === 'waste' && dst.zone === 'tableau') scoreDelta += SC.STD_WASTE_TO_TAB;
+        if (dst.zone === 'foundation' && src.zone !== 'foundation') scoreDelta += SC.STD_TO_FOUNDATION;
+        if (src.zone === 'foundation' && dst.zone === 'tableau') scoreDelta += SC.STD_FOUND_TO_TAB;
+        if (flippedCard) scoreDelta += SC.STD_FLIP_DOWN;
       } else {
-        // Vegas & Vegas Cumulative
-        if (dst.zone === 'foundation' && src.zone !== 'foundation') scoreDelta += 5;
-        if (src.zone === 'foundation' && dst.zone === 'tableau') scoreDelta -= 5;
+        if (dst.zone === 'foundation' && src.zone !== 'foundation') scoreDelta += SC.VEGAS_TO_FOUNDATION;
+        if (src.zone === 'foundation' && dst.zone === 'tableau') scoreDelta += SC.VEGAS_FOUND_TO_TAB;
       }
       this._addScore(scoreDelta);
       this.moves += 1;
 
-      const moveSig = `${lead.id}:${src.zone}${src.index}->${dst.zone}${dst.index}`;
-      this._updateGuidesAfterMove(moveSig);
-
       const isWin = this.checkVictory();
       let timeBonus = 0;
-      if (isWin && this.scoreMode === 'standard' && this.elapsedSec > 30) {
-        timeBonus = Math.floor(700000 / Math.max(31, Math.floor(this.elapsedSec)));
+      if (isWin && this.scoreMode === 'standard') {
+        timeBonus = this.computeVictoryTimeBonus(this.elapsedSec);
         this._addScore(timeBonus);
       }
 
@@ -371,9 +378,10 @@ window.SolitaireApp = window.SolitaireApp || {};
         src,
         dst,
         flippedCard,
+        flippedCol: flippedCard ? src.index : -1,
         scoreDelta,
         timeBonus,
-        comboStep: dst.zone === 'foundation' ? this.comboCount : 0,
+        foundationStreak: dst.zone === 'foundation' ? this.foundationStreak : 0,
         collectedToken,
         isWin,
       };
@@ -381,12 +389,12 @@ window.SolitaireApp = window.SolitaireApp || {};
 
     getMovableCards(src) {
       if (src.zone === 'waste') {
-        if (this.waste.length === 0) return null;
+        if (!this.waste.length) return null;
         return [this.waste[this.waste.length - 1]];
       }
       if (src.zone === 'foundation') {
         const pile = this.foundations[src.index];
-        if (!pile || pile.length === 0) return null;
+        if (!pile || !pile.length) return null;
         return [pile[pile.length - 1]];
       }
       if (src.zone === 'tableau') {
@@ -398,53 +406,36 @@ window.SolitaireApp = window.SolitaireApp || {};
       return null;
     }
 
-    /**
-     * Spec Section 5.3: Two-Pass Smart Tap Pathfinding Algorithm
-     * Pass 1:
-     *   1. Single top card -> Foundation (highest priority)
-     *   2. Tableau 0..6 left-to-right (non-empty columns strictly before empty columns)
-     *   3. King to empty column (only if useful: from waste/foundation or exposes face-down cards)
-     * Pass 2: null (caller triggers 6pi / 8px shake)
-     */
+    // Spec 5.2: Tap-to-Move (Priority 1: Foundation for top single card; Priority 2: Tableau)
     findSmartTapDestination(src) {
       const moving = this.getMovableCards(src);
-      if (!moving || moving.length === 0) return null;
+      if (!moving || !moving.length) return null;
       const lead = moving[0];
 
-      // 1. Foundation highest priority for single card
       if (moving.length === 1 && src.zone !== 'foundation') {
         for (let f = 0; f < 4; f++) {
-          if (this.canPlaceOnFoundation(lead, f)) {
-            return { zone: 'foundation', index: f };
-          }
+          if (this.canPlaceOnFoundation(lead, f)) return { zone: 'foundation', index: f };
         }
       }
-
-      // 2. Non-empty Tableau columns first (left-to-right)
       for (let c = 0; c < 7; c++) {
         if (src.zone === 'tableau' && src.index === c) continue;
         if (this.tableau[c].length > 0 && this.canPlaceOnTableau(lead, c)) {
           return { zone: 'tableau', index: c };
         }
       }
-
-      // 3. Empty Tableau column for King (prevent pointless empty-to-empty K bounce)
       if (lead.rank === 13) {
-        const alreadyAtBaseOfCol = src.zone === 'tableau' && src.cardIndex === 0;
-        if (!alreadyAtBaseOfCol) {
+        const alreadyAtBase = src.zone === 'tableau' && src.cardIndex === 0;
+        if (!alreadyAtBase) {
           for (let c = 0; c < 7; c++) {
-            if (this.tableau[c].length === 0) {
-              return { zone: 'tableau', index: c };
-            }
+            if (this.tableau[c].length === 0) return { zone: 'tableau', index: c };
           }
         }
       }
-
       return null;
     }
 
     undo() {
-      if (this.undoStack.length === 0) return { ok: false, reason: 'no_undo' };
+      if (!this.undoStack.length) return { ok: false, reason: 'no_undo' };
       const prev = this.undoStack.pop();
       this.tableau = prev.tableau;
       this.foundations = prev.foundations;
@@ -454,228 +445,284 @@ window.SolitaireApp = window.SolitaireApp || {};
       this.score = prev.score;
       this.moves = prev.moves;
       this.stockPassesUsed = prev.stockPassesUsed;
-      this.comboCount = prev.comboCount;
+      this.foundationStreak = prev.foundationStreak;
       this.puzzleTokensCollected = prev.puzzleTokensCollected;
       this.usedUndo = true;
       this.undoCount += 1;
-      this.consecutiveUndos += 1;
       this.won = false;
-      if (this.consecutiveUndos >= CFG.UNDO_LOOP_THRESHOLD) {
-        this.showUndoGuide = true;
+
+      // Spec 6.2: Standard Undo penalty -2 (clamped >= 0), Vegas $0
+      if (this.scoreMode === 'standard') {
+        this._addScore(SC.STD_UNDO);
       }
       return { ok: true };
     }
 
-    /**
-     * Heuristic Hint Solver (Spec Section 5.4)
-     * Priority: Foundation > Reveal Face-Down > Free Empty Col for Waiting K > Waste->Tableau > Useful Merge > Stock Draw/Recycle
-     */
+    // ==================== 18-LEVEL DETERMINISTIC SMART HINT TREE (P1–P18, Spec 6.3) ====================
+    _minOppFoundationRank(color) {
+      let minRank = 13;
+      const oppSuits = color === 'red' ? [2, 4] : [1, 3];
+      for (const s of oppSuits) {
+        const pile = this.foundations.find((p) => p.length > 0 && p[0].suit === s);
+        const r = pile ? pile.length : 0;
+        if (r < minRank) minRank = r;
+      }
+      return minRank;
+    }
+
+    _countColFaceDown(cIdx) {
+      let n = 0;
+      for (const card of this.tableau[cIdx]) {
+        if (!card.faceUp) n++;
+      }
+      return n;
+    }
+
+    _findFoundationSlot(card) {
+      for (let f = 0; f < 4; f++) {
+        if (this.canPlaceOnFoundation(card, f)) return f;
+      }
+      return -1;
+    }
+
     findBestHint() {
       if (this.won) return null;
-      const candidates = [];
 
-      // 1. Tableau top -> Foundation
+      // Helpers to collect tableau top / firstUp runs
+      const tabTops = [];
+      const tabRuns = [];
       for (let c = 0; c < 7; c++) {
         const col = this.tableau[c];
         if (!col.length) continue;
-        const card = col[col.length - 1];
-        for (let f = 0; f < 4; f++) {
-          if (this.canPlaceOnFoundation(card, f)) {
-            const prio = card.rank <= 2 ? 120 : 105;
-            candidates.push({
-              prio,
-              type: 'move',
-              src: { zone: 'tableau', index: c, cardIndex: col.length - 1 },
-              dst: { zone: 'foundation', index: f },
-              card,
-            });
-            break;
-          }
+        tabTops.push({ c, idx: col.length - 1, card: col[col.length - 1], downCount: this._countColFaceDown(c) });
+        const firstUp = col.findIndex((x) => x.faceUp);
+        if (firstUp !== -1) {
+          tabRuns.push({ c, firstUp, lead: col[firstUp], downCount: firstUp, len: col.length - firstUp });
+        }
+      }
+      const wasteTop = this.waste.length > 0 ? this.waste[this.waste.length - 1] : null;
+      const hasWaitingBuriedKing = tabRuns.some((r) => r.downCount > 0 && r.lead.rank === 13);
+      const makeMove = (priorityLevel, reason, src, dst, card) => {
+        this.hintCount += 1;
+        return { priorityLevel, reason, type: 'move', src, dst, card };
+      };
+
+      // P1: Safe Ace or 2 from Tableau or Waste directly to Foundation
+      for (const t of tabTops) {
+        if (t.card.rank <= 2) {
+          const f = this._findFoundationSlot(t.card);
+          if (f !== -1) return makeMove(1, 'P1: 安全收 A/2 入收牌槽', { zone: 'tableau', index: t.c, cardIndex: t.idx }, { zone: 'foundation', index: f }, t.card);
+        }
+      }
+      if (wasteTop && wasteTop.rank <= 2) {
+        const f = this._findFoundationSlot(wasteTop);
+        if (f !== -1) return makeMove(1, 'P1: 废牌 A/2 入收牌槽', { zone: 'waste', index: 0 }, { zone: 'foundation', index: f }, wasteTop);
+      }
+
+      // P2: Balanced Foundation advancement (rank <= min opposite-color foundation + 2)
+      for (const t of tabTops) {
+        const f = this._findFoundationSlot(t.card);
+        if (f !== -1 && t.card.rank <= this._minOppFoundationRank(t.card.color) + 2) {
+          return makeMove(2, 'P2: 均衡推进收牌槽', { zone: 'tableau', index: t.c, cardIndex: t.idx }, { zone: 'foundation', index: f }, t.card);
+        }
+      }
+      if (wasteTop) {
+        const f = this._findFoundationSlot(wasteTop);
+        if (f !== -1 && wasteTop.rank <= this._minOppFoundationRank(wasteTop.color) + 2) {
+          return makeMove(2, 'P2: 废牌均衡入收牌槽', { zone: 'waste', index: 0 }, { zone: 'foundation', index: f }, wasteTop);
         }
       }
 
-      // 2. Waste top -> Foundation
-      if (this.waste.length > 0) {
-        const card = this.waste[this.waste.length - 1];
-        for (let f = 0; f < 4; f++) {
-          if (this.canPlaceOnFoundation(card, f)) {
-            candidates.push({
-              prio: card.rank <= 2 ? 118 : 102,
-              type: 'move',
-              src: { zone: 'waste', index: 0 },
-              dst: { zone: 'foundation', index: f },
-              card,
-            });
-            break;
-          }
-        }
-      }
-
-      // Check if any King is waiting to enter an empty column
-      const hasWaitingKing = this.tableau.some((col) => {
-        const firstUp = col.findIndex((x) => x.faceUp);
-        return firstUp > 0 && col[firstUp].rank === 13;
-      }) || (this.waste.length > 0 && this.waste[this.waste.length - 1].rank === 13);
-
-      // 3. Tableau -> Tableau moves
-      for (let c = 0; c < 7; c++) {
-        const col = this.tableau[c];
-        if (!col.length) continue;
-        const firstUp = col.findIndex((x) => x.faceUp);
-        if (firstUp === -1) continue;
-
-        // Consider moving the full face-up run (primary)
-        const lead = col[firstUp];
+      // P3: Move Tableau full face-up run to non-empty col revealing a face-down card (deepest downCount first)
+      const revealingRuns = tabRuns.filter((r) => r.downCount > 0).sort((a, b) => b.downCount - a.downCount);
+      for (const r of revealingRuns) {
         for (let dst = 0; dst < 7; dst++) {
-          if (dst === c) continue;
-          if (!this.canPlaceOnTableau(lead, dst)) continue;
-
-          // Avoid pointless King bounce from base of one col to another empty col
-          if (firstUp === 0 && this.tableau[dst].length === 0) continue;
-
-          let prio = 0;
-          if (firstUp > 0) {
-            prio = 95; // Reveals a face-down card!
-          } else if (this.tableau[dst].length > 0 && hasWaitingKing) {
-            prio = 85; // Empties a column for a waiting King!
-          } else if (this.tableau[dst].length > 0 && lead.rank !== 13) {
-            // Check if moving a sub-stack exposes a card playable to foundation
-            prio = 30;
-          }
-
-          if (prio > 0) {
-            candidates.push({
-              prio,
-              type: 'move',
-              src: { zone: 'tableau', index: c, cardIndex: firstUp },
-              dst: { zone: 'tableau', index: dst },
-              card: lead,
-            });
+          if (dst !== r.c && this.tableau[dst].length > 0 && this.canPlaceOnTableau(r.lead, dst)) {
+            return makeMove(3, 'P3: 移动牌串翻开最深暗牌', { zone: 'tableau', index: r.c, cardIndex: r.firstUp }, { zone: 'tableau', index: dst }, r.lead);
           }
         }
+      }
 
-        // Also check partial splits ONLY if splitting immediately allows the newly uncovered card to go to Foundation
-        for (let idx = firstUp + 1; idx < col.length; idx++) {
-          const exposed = col[idx - 1];
-          const canExposedFoundation = [0, 1, 2, 3].some((f) => this.canPlaceOnFoundation(exposed, f));
-          if (!canExposedFoundation) continue;
-          const leadSub = col[idx];
-          for (let dst = 0; dst < 7; dst++) {
-            if (dst === c) continue;
-            if (this.canPlaceOnTableau(leadSub, dst)) {
-              candidates.push({
-                prio: 88,
-                type: 'move',
-                src: { zone: 'tableau', index: c, cardIndex: idx },
-                dst: { zone: 'tableau', index: dst },
-                card: leadSub,
-              });
+      // P4: Move King covering face-down cards to an empty Tableau column
+      const emptyCol = this.tableau.findIndex((col) => col.length === 0);
+      if (emptyCol !== -1) {
+        for (const r of revealingRuns) {
+          if (r.lead.rank === 13) {
+            return makeMove(4, 'P4: 移 K 入空列解锁暗牌', { zone: 'tableau', index: r.c, cardIndex: r.firstUp }, { zone: 'tableau', index: emptyCol }, r.lead);
+          }
+        }
+      }
+
+      // P5: Clear a 0-face-down Tableau column to open space for a waiting buried King
+      if (hasWaitingBuriedKing && emptyCol === -1) {
+        for (const r of tabRuns) {
+          if (r.downCount === 0 && r.lead.rank !== 13) {
+            for (let dst = 0; dst < 7; dst++) {
+              if (dst !== r.c && this.tableau[dst].length > 0 && this.canPlaceOnTableau(r.lead, dst)) {
+                return makeMove(5, 'P5: 腾出空列迎接待命 K', { zone: 'tableau', index: r.c, cardIndex: 0 }, { zone: 'tableau', index: dst }, r.lead);
+              }
             }
           }
         }
       }
 
-      // 4. Waste top -> Tableau
-      if (this.waste.length > 0) {
-        const card = this.waste[this.waste.length - 1];
+      // P6: Waste -> Tableau that creates a landing spot for a face-down-covering run
+      if (wasteTop) {
         for (let dst = 0; dst < 7; dst++) {
-          if (this.canPlaceOnTableau(card, dst)) {
-            candidates.push({
-              prio: 75,
-              type: 'move',
-              src: { zone: 'waste', index: 0 },
-              dst: { zone: 'tableau', index: dst },
-              card,
-            });
-            break;
+          if (!this.canPlaceOnTableau(wasteTop, dst)) continue;
+          const unlocksBuried = revealingRuns.some((r) => r.c !== dst && r.lead.color !== wasteTop.color && r.lead.rank === wasteTop.rank - 1);
+          if (unlocksBuried) {
+            return makeMove(6, 'P6: 借废牌搭桥解锁暗牌', { zone: 'waste', index: 0 }, { zone: 'tableau', index: dst }, wasteTop);
           }
         }
       }
 
-      // 5. Stock draw or recycle
-      if (this.stock.length > 0) {
-        candidates.push({ prio: 40, type: 'draw', src: { zone: 'stock', index: 0 }, dst: { zone: 'waste', index: 0 } });
-      } else if (this.canRecycleStock()) {
-        candidates.push({ prio: 35, type: 'recycle', src: { zone: 'stock', index: 0 }, dst: { zone: 'stock', index: 0 } });
+      // P7: Partial Tableau split that directly exposes a Foundation-playable card
+      for (const r of tabRuns) {
+        const col = this.tableau[r.c];
+        for (let idx = r.firstUp + 1; idx < col.length; idx++) {
+          const exposed = col[idx - 1];
+          if (this._findFoundationSlot(exposed) !== -1) {
+            for (let dst = 0; dst < 7; dst++) {
+              if (dst !== r.c && this.canPlaceOnTableau(col[idx], dst)) {
+                return makeMove(7, 'P7: 拆分牌串直通收牌槽', { zone: 'tableau', index: r.c, cardIndex: idx }, { zone: 'tableau', index: dst }, col[idx]);
+              }
+            }
+          }
+        }
       }
 
-      if (!candidates.length) return null;
-      candidates.sort((a, b) => b.prio - a.prio);
-      this.hintCount += 1;
-      return candidates[0];
+      // P8: Any remaining Tableau top -> Foundation
+      for (const t of tabTops) {
+        const f = this._findFoundationSlot(t.card);
+        if (f !== -1) return makeMove(8, 'P8: 常规牌列入收牌槽', { zone: 'tableau', index: t.c, cardIndex: t.idx }, { zone: 'foundation', index: f }, t.card);
+      }
+
+      // P9: Any remaining Waste top -> Foundation
+      if (wasteTop) {
+        const f = this._findFoundationSlot(wasteTop);
+        if (f !== -1) return makeMove(9, 'P9: 废牌入收牌槽', { zone: 'waste', index: 0 }, { zone: 'foundation', index: f }, wasteTop);
+      }
+
+      // P10: Move from column with longest face-down depth even via empty slot / valid placement
+      for (const r of revealingRuns) {
+        for (let dst = 0; dst < 7; dst++) {
+          if (dst !== r.c && this.canPlaceOnTableau(r.lead, dst)) {
+            return makeMove(10, 'P10: 优先削减最长暗牌列', { zone: 'tableau', index: r.c, cardIndex: r.firstUp }, { zone: 'tableau', index: dst }, r.lead);
+          }
+        }
+      }
+
+      // P11: Waste non-King -> Tableau
+      if (wasteTop && wasteTop.rank !== 13) {
+        for (let dst = 0; dst < 7; dst++) {
+          if (this.canPlaceOnTableau(wasteTop, dst)) {
+            return makeMove(11, 'P11: 废牌进入牌列', { zone: 'waste', index: 0 }, { zone: 'tableau', index: dst }, wasteTop);
+          }
+        }
+      }
+
+      // P12: Waste King -> Empty Tableau column
+      if (wasteTop && wasteTop.rank === 13 && emptyCol !== -1) {
+        return makeMove(12, 'P12: 废牌 K 落位空列', { zone: 'waste', index: 0 }, { zone: 'tableau', index: emptyCol }, wasteTop);
+      }
+
+      // P13: Draw from unflipped Stock
+      if (this.stock.length > 0) {
+        this.hintCount += 1;
+        return { priorityLevel: 13, reason: 'P13: 翻开发牌库探索新牌', type: 'draw', src: { zone: 'stock', index: 0 }, dst: { zone: 'waste', index: 0 } };
+      }
+
+      // P14: Consolidate full Tableau run (downCount === 0) onto a higher Tableau card (non-empty)
+      for (const r of tabRuns) {
+        if (r.downCount === 0 && r.lead.rank !== 13) {
+          for (let dst = 0; dst < 7; dst++) {
+            if (dst !== r.c && this.tableau[dst].length > 0 && this.canPlaceOnTableau(r.lead, dst)) {
+              return makeMove(14, 'P14: 牌列重排整合腾出空位', { zone: 'tableau', index: r.c, cardIndex: 0 }, { zone: 'tableau', index: dst }, r.lead);
+            }
+          }
+        }
+      }
+
+      // P15: Borrow top card from Foundation -> Tableau ONLY if it immediately enables a buried reveal
+      for (let f = 0; f < 4; f++) {
+        const pile = this.foundations[f];
+        if (pile.length <= 2) continue;
+        const fCard = pile[pile.length - 1];
+        for (let dst = 0; dst < 7; dst++) {
+          if (!this.canPlaceOnTableau(fCard, dst)) continue;
+          const unlocksBuried = revealingRuns.some((r) => r.c !== dst && r.lead.color !== fCard.color && r.lead.rank === fCard.rank - 1);
+          if (unlocksBuried) {
+            return makeMove(15, 'P15: 借道收牌槽协同翻暗牌', { zone: 'foundation', index: f }, { zone: 'tableau', index: dst }, fCard);
+          }
+        }
+      }
+
+      // P16–P18: Recycle Waste -> Stock if allowed and any card in Waste can help
+      if (this.canRecycleStock()) {
+        const hasUsefulWaste = this._getReachableStockWasteCards().some((c) => {
+          const tc = { ...c, faceUp: true };
+          return this._findFoundationSlot(tc) !== -1 || this.tableau.some((_, ci) => this.canPlaceOnTableau(tc, ci));
+        });
+        this.hintCount += 1;
+        return {
+          priorityLevel: hasUsefulWaste ? 16 : 18,
+          reason: hasUsefulWaste ? 'P16: 重翻废牌库获取可走牌' : 'P18: 重翻牌库检视余牌',
+          type: 'recycle',
+          src: { zone: 'stock', index: 0 },
+          dst: { zone: 'stock', index: 0 },
+        };
+      }
+
+      return null;
     }
 
     getFaceDownCount() {
       let cnt = 0;
       for (const col of this.tableau) {
-        for (const c of col) {
-          if (!c.faceUp) cnt++;
-        }
+        for (const c of col) if (!c.faceUp) cnt++;
       }
       return cnt;
     }
 
-    /**
-     * Spec Section 5.4: Auto-Complete eligibility
-     * True when all 7 tableau columns have 0 face-down cards AND remaining cards are unobstructed
-     */
     canAutoComplete() {
       if (this.won) return false;
       if (this.getFaceDownCount() > 0) return false;
-      const totalInFoundations = this.foundations.reduce((acc, p) => acc + p.length, 0);
-      if (totalInFoundations >= 52) return false;
-      // In Draw 1 Standard mode, 0 face-down cards means every stock/waste card can be collected cleanly!
+      const inFound = this.foundations.reduce((s, p) => s + p.length, 0);
+      if (inFound >= 52) return false;
       if (this.stock.length === 0 && this.waste.length === 0) return true;
       if (this.drawCount === 1 && this.scoreMode === 'standard') return true;
       return false;
     }
 
-    /**
-     * Pull the next lowest-rank available card directly to its matching Foundation during Auto-Complete
-     */
     stepAutoComplete() {
       if (this.won) return null;
-      // Find lowest rank card currently movable to foundation across Tableau tops, Waste, or Stock (in D1 Standard)
       let best = null;
       for (let c = 0; c < 7; c++) {
         const col = this.tableau[c];
         if (!col.length) continue;
         const card = col[col.length - 1];
-        for (let f = 0; f < 4; f++) {
-          if (this.canPlaceOnFoundation(card, f)) {
-            if (!best || card.rank < best.card.rank) {
-              best = { src: { zone: 'tableau', index: c, cardIndex: col.length - 1 }, dst: { zone: 'foundation', index: f }, card };
-            }
-            break;
-          }
+        const f = this._findFoundationSlot(card);
+        if (f !== -1 && (!best || card.rank < best.card.rank)) {
+          best = { src: { zone: 'tableau', index: c, cardIndex: col.length - 1 }, dst: { zone: 'foundation', index: f }, card };
         }
       }
       if (this.waste.length > 0) {
         const card = this.waste[this.waste.length - 1];
-        for (let f = 0; f < 4; f++) {
-          if (this.canPlaceOnFoundation(card, f)) {
-            if (!best || card.rank < best.card.rank) {
-              best = { src: { zone: 'waste', index: 0 }, dst: { zone: 'foundation', index: f }, card };
-            }
-            break;
-          }
+        const f = this._findFoundationSlot(card);
+        if (f !== -1 && (!best || card.rank < best.card.rank)) {
+          best = { src: { zone: 'waste', index: 0 }, dst: { zone: 'foundation', index: f }, card };
         }
       }
-      if (best) {
-        return this.moveCards(best.src, best.dst);
-      }
-      // If Draw 1 Standard and cards remain in stock/waste, pull next playable card from stock/waste directly
+      if (best) return this.moveCards(best.src, best.dst);
+
       if (this.drawCount === 1 && this.scoreMode === 'standard' && (this.stock.length > 0 || this.waste.length > 0)) {
-        // Cycle stock/waste quickly until top of waste is playable to foundation
         let guard = 0;
         while (guard++ < 60) {
           if (this.waste.length > 0) {
             const top = this.waste[this.waste.length - 1];
-            for (let f = 0; f < 4; f++) {
-              if (this.canPlaceOnFoundation(top, f)) {
-                return this.moveCards({ zone: 'waste', index: 0 }, { zone: 'foundation', index: f });
-              }
-            }
+            const f = this._findFoundationSlot(top);
+            if (f !== -1) return this.moveCards({ zone: 'waste', index: 0 }, { zone: 'foundation', index: f });
           }
           if (this.stock.length > 0) {
             const c = this.stock.shift();
@@ -684,33 +731,28 @@ window.SolitaireApp = window.SolitaireApp || {};
           } else if (this.waste.length > 0) {
             this.stock = this.waste.map((c) => ({ ...c, faceUp: false }));
             this.waste = [];
-          } else {
-            break;
-          }
+          } else break;
         }
       }
       return null;
     }
 
-    /**
-     * Spec Section 6.5: True Deadlock Detection (No More Moves)
-     * Scans all constructive Tableau moves + all reachable cards across remaining Stock/Waste passes.
-     */
-    isDeadlocked() {
-      if (this.won || this.canAutoComplete()) return false;
+    // ==================== DUAL-STATE DEADLOCK DETECTOR ('none' | 'no_moves' | 'no_shuffle') ====================
+    getShufflePoolSize() {
+      return this.stock.length + this.waste.length + this.getFaceDownCount();
+    }
 
-      // 1. Any card on Tableau top -> Foundation?
+    getDeadlockState() {
+      if (this.won || this.canAutoComplete()) return 'none';
+
+      // 1. Any Tableau top -> Foundation?
       for (let c = 0; c < 7; c++) {
         const col = this.tableau[c];
-        if (!col.length) continue;
-        const top = col[col.length - 1];
-        for (let f = 0; f < 4; f++) {
-          if (this.canPlaceOnFoundation(top, f)) return false;
-        }
+        if (col.length && this._findFoundationSlot(col[col.length - 1]) !== -1) return 'none';
       }
 
-      // 2. Any constructive Tableau -> Tableau move (reveals face-down OR empties col for waiting K OR uncovers foundation card)?
-      const hasWaitingKing = this.tableau.some((col) => {
+      // 2. Any constructive Tableau -> Tableau move?
+      const hasWaitingBuriedKing = this.tableau.some((col) => {
         const fi = col.findIndex((x) => x.faceUp);
         return fi > 0 && col[fi].rank === 13;
       });
@@ -721,48 +763,45 @@ window.SolitaireApp = window.SolitaireApp || {};
         if (firstUp === -1) continue;
         const lead = col[firstUp];
         for (let dst = 0; dst < 7; dst++) {
-          if (dst === c) continue;
-          if (!this.canPlaceOnTableau(lead, dst)) continue;
-          if (firstUp > 0) return false;
-          if (this.tableau[dst].length > 0 && hasWaitingKing) return false;
+          if (dst === c || !this.canPlaceOnTableau(lead, dst)) continue;
+          if (firstUp > 0) return 'none';
+          if (this.tableau[dst].length > 0 && hasWaitingBuriedKing) return 'none';
         }
-        // Check split exposing a foundation-ready card
         for (let idx = firstUp + 1; idx < col.length; idx++) {
-          const exposed = col[idx - 1];
-          if ([0, 1, 2, 3].some((f) => this.canPlaceOnFoundation(exposed, f))) {
+          if (this._findFoundationSlot(col[idx - 1]) !== -1) {
             for (let dst = 0; dst < 7; dst++) {
-              if (dst !== c && this.canPlaceOnTableau(col[idx], dst)) return false;
+              if (dst !== c && this.canPlaceOnTableau(col[idx], dst)) return 'none';
             }
           }
         }
       }
 
-      // 3. Check all reachable Waste tops across remaining Stock & allowed recycles
+      // 3. Any reachable Waste/Stock card playable under current Draw/Vegas limits?
       const reachable = this._getReachableStockWasteCards();
       for (const card of reachable) {
-        const tempCard = { ...card, faceUp: true };
-        for (let f = 0; f < 4; f++) {
-          if (this.canPlaceOnFoundation(tempCard, f)) return false;
-        }
+        const tc = { ...card, faceUp: true };
+        if (this._findFoundationSlot(tc) !== -1) return 'none';
         for (let dst = 0; dst < 7; dst++) {
-          if (this.canPlaceOnTableau(tempCard, dst)) return false;
+          if (this.canPlaceOnTableau(tc, dst)) return 'none';
         }
       }
 
-      return true;
+      // Deadlocked! Distinguish 'no_moves' (can still shuffle buried/stock cards) vs 'no_shuffle' (no shuffleable pool!)
+      const poolSize = this.getShufflePoolSize();
+      return poolSize >= 2 ? 'no_moves' : 'no_shuffle';
+    }
+
+    isDeadlocked() {
+      return this.getDeadlockState() !== 'none';
     }
 
     _getReachableStockWasteCards() {
       const result = [];
-      if (this.waste.length > 0) {
-        result.push(this.waste[this.waste.length - 1]);
-      }
-      // Simulate drawing remaining cards in current pass
+      if (this.waste.length > 0) result.push(this.waste[this.waste.length - 1]);
       const simStock = [...this.stock];
       const simWaste = [...this.waste];
       let passes = this.stockPassesUsed;
 
-      // Current pass
       while (simStock.length > 0) {
         const step = Math.min(this.drawCount, simStock.length);
         for (let i = 0; i < step; i++) simWaste.push(simStock.shift());
@@ -770,7 +809,6 @@ window.SolitaireApp = window.SolitaireApp || {};
       }
       if (this.stock.length > 0) passes += 1;
 
-      // If another full pass is allowed, simulate 1 more pass from start of deck
       if (passes < this.maxStockPasses && simWaste.length > 0) {
         const nextStock = [...simWaste];
         const nextWaste = [];
@@ -783,125 +821,202 @@ window.SolitaireApp = window.SolitaireApp || {};
       return result;
     }
 
-    /**
-     * Purple-Gold Neon Joker Wildcard Rescue (Spec 5.4 & 6.5):
-     * Magically locates the most impactful needed card (lowest missing Foundation card buried in
-     * face-down Tableau or trapped Stock/Waste), extracts it cleanly with Neon Joker energy,
-     * reveals any card beneath it, and flies it straight to its Foundation (preserving 52-card integrity!).
-     */
-    applyJokerRescue() {
+    // ==================== MAGIC WAND (Face-Down Priority Extraction, Spec 6.3) ====================
+    applyMagicWand() {
       if (this.won) return { ok: false, reason: 'already_won' };
 
-      // Build list of next needed (suit, rank) for the 4 Foundations, sorted by lowest rank first
-      const needed = [];
-      const assignedSuits = new Set();
-      for (let f = 0; f < 4; f++) {
-        if (this.foundations[f].length > 0) {
-          const top = this.foundations[f][this.foundations[f].length - 1];
-          assignedSuits.add(top.suit);
-          if (top.rank < 13) {
-            needed.push({ fIdx: f, suit: top.suit, rank: top.rank + 1 });
-          }
-        }
-      }
-      // Assign unassigned suits to empty foundation slots for Rank 1 (Aces)
-      const emptySlots = [];
-      for (let f = 0; f < 4; f++) {
-        if (this.foundations[f].length === 0) emptySlots.push(f);
-      }
-      for (const s of [1, 2, 3, 4]) {
-        if (!assignedSuits.has(s) && emptySlots.length > 0) {
-          needed.push({ fIdx: emptySlots.shift(), suit: s, rank: 1 });
-        }
-      }
-      needed.sort((a, b) => a.rank - b.rank);
-
-      let targetInfo = null;
-      for (const req of needed) {
-        // Search deepest buried Tableau face-down first, then Stock, then Waste, then Tableau face-up
+      // Helper to check if a hidden card can immediately land on Foundation or a Tableau column
+      const findBestTargetForCard = (card, skipCol = -1) => {
+        const probe = { ...card, faceUp: true };
+        const f = this._findFoundationSlot(probe);
+        if (f !== -1) return { zone: 'foundation', index: f, score: 100 - card.rank };
         for (let c = 0; c < 7; c++) {
-          const idx = this.tableau[c].findIndex((x) => x.suit === req.suit && x.rank === req.rank);
-          if (idx !== -1) {
-            targetInfo = { zone: 'tableau', col: c, idx, fIdx: req.fIdx, card: this.tableau[c][idx] };
-            break;
+          if (c === skipCol) continue;
+          if (this.canPlaceOnTableau(probe, c)) {
+            return { zone: 'tableau', index: c, score: 50 };
           }
         }
-        if (targetInfo) break;
-        const sIdx = this.stock.findIndex((x) => x.suit === req.suit && x.rank === req.rank);
-        if (sIdx !== -1) {
-          targetInfo = { zone: 'stock', idx: sIdx, fIdx: req.fIdx, card: this.stock[sIdx] };
-          break;
-        }
-        const wIdx = this.waste.findIndex((x) => x.suit === req.suit && x.rank === req.rank);
-        if (wIdx !== -1) {
-          targetInfo = { zone: 'waste', idx: wIdx, fIdx: req.fIdx, card: this.waste[wIdx] };
-          break;
+        return null;
+      };
+
+      // Priority 1: Face-Down Tableau cards (deepest buried first!)
+      let bestPick = null;
+      for (let c = 0; c < 7; c++) {
+        const col = this.tableau[c];
+        for (let i = 0; i < col.length; i++) {
+          if (col[i].faceUp) continue;
+          const dst = findBestTargetForCard(col[i], c);
+          if (dst) {
+            const score = dst.score + (20 - i); // prefer Foundation & deeply buried
+            if (!bestPick || score > bestPick.score) {
+              bestPick = { fromZone: 'tableau', col: c, idx: i, card: col[i], dst, score };
+            }
+          }
         }
       }
 
-      if (!targetInfo) return { ok: false, reason: 'no_target' };
+      // Priority 2: Stock / buried Waste cards if no face-down tableau card matches
+      if (!bestPick) {
+        for (let i = 0; i < this.stock.length; i++) {
+          const dst = findBestTargetForCard(this.stock[i]);
+          if (dst && (!bestPick || dst.score > bestPick.score)) {
+            bestPick = { fromZone: 'stock', idx: i, card: this.stock[i], dst, score: dst.score };
+          }
+        }
+      }
+      if (!bestPick) {
+        for (let i = 0; i < this.waste.length; i++) {
+          const dst = findBestTargetForCard(this.waste[i]);
+          if (dst && (!bestPick || dst.score > bestPick.score)) {
+            bestPick = { fromZone: 'waste', idx: i, card: this.waste[i], dst, score: dst.score };
+          }
+        }
+      }
+
+      // Fallback: lowest needed Foundation card anywhere on board
+      if (!bestPick) {
+        for (let f = 0; f < 4; f++) {
+          const pile = this.foundations[f];
+          const neededRank = pile.length + 1;
+          if (neededRank > 13) continue;
+          const neededSuit = pile.length > 0 ? pile[0].suit : null;
+          for (let c = 0; c < 7; c++) {
+            const idx = this.tableau[c].findIndex((x) => x.rank === neededRank && (neededSuit === null || x.suit === neededSuit));
+            if (idx !== -1) {
+              bestPick = { fromZone: 'tableau', col: c, idx, card: this.tableau[c][idx], dst: { zone: 'foundation', index: f }, score: 10 };
+              break;
+            }
+          }
+          if (bestPick) break;
+        }
+      }
+
+      if (!bestPick) return { ok: false, reason: 'no_target' };
 
       this._pushUndoFrame();
       this.timerStarted = true;
-      this.hasMovedOnce = true;
 
-      let rescuedCard;
+      let card;
       let flippedCard = null;
-      if (targetInfo.zone === 'tableau') {
-        const col = this.tableau[targetInfo.col];
-        [rescuedCard] = col.splice(targetInfo.idx, 1);
+      if (bestPick.fromZone === 'tableau') {
+        const col = this.tableau[bestPick.col];
+        [card] = col.splice(bestPick.idx, 1);
         if (col.length > 0 && !col[col.length - 1].faceUp) {
           col[col.length - 1].faceUp = true;
           flippedCard = col[col.length - 1];
         }
-      } else if (targetInfo.zone === 'stock') {
-        [rescuedCard] = this.stock.splice(targetInfo.idx, 1);
+      } else if (bestPick.fromZone === 'stock') {
+        [card] = this.stock.splice(bestPick.idx, 1);
       } else {
-        [rescuedCard] = this.waste.splice(targetInfo.idx, 1);
+        [card] = this.waste.splice(bestPick.idx, 1);
         this.wasteFanCount = Math.min(this.wasteFanCount, this.waste.length);
       }
 
-      rescuedCard.faceUp = true;
-      rescuedCard.jokerRescued = true;
-      this.foundations[targetInfo.fIdx].push(rescuedCard);
-      this.jokersUsed += 1;
-      this.comboCount += 1;
+      card.faceUp = true;
+      card.wandExtracted = true;
+      if (bestPick.dst.zone === 'foundation') {
+        this.foundations[bestPick.dst.index].push(card);
+        this.foundationStreak = Math.min(8, this.foundationStreak + 1);
+        this._addScore(this.scoreMode === 'standard' ? SC.STD_TO_FOUNDATION : SC.VEGAS_TO_FOUNDATION);
+      } else {
+        this.tableau[bestPick.dst.index].push(card);
+        this.foundationStreak = 0;
+        if (this.scoreMode === 'standard') this._addScore(SC.STD_WASTE_TO_TAB);
+      }
+      this.wandsUsed += 1;
       this.moves += 1;
-      this._addScore(this.scoreMode === 'standard' ? 15 : 5);
-      this.showJokerHint = false;
 
       const isWin = this.checkVictory();
+      let timeBonus = 0;
+      if (isWin && this.scoreMode === 'standard') {
+        timeBonus = this.computeVictoryTimeBonus(this.elapsedSec);
+        this._addScore(timeBonus);
+      }
+
       return {
         ok: true,
-        card: rescuedCard,
-        fIdx: targetInfo.fIdx,
-        fromZone: targetInfo.zone,
-        fromCol: targetInfo.col,
+        card,
+        fromZone: bestPick.fromZone,
+        fromCol: bestPick.col,
+        dst: bestPick.dst,
         flippedCard,
+        foundationStreak: bestPick.dst.zone === 'foundation' ? this.foundationStreak : 0,
         isWin,
+        timeBonus,
       };
     }
 
-    _updateGuidesAfterMove(sig) {
-      this.recentMoves.push(sig);
-      if (this.recentMoves.length > 10) this.recentMoves.shift();
-      // Detect A->B->A->B oscillation loop (Spec 5.4 Undo Guide 5,5)
-      if (this.recentMoves.length >= 6) {
-        const uniq = new Set(this.recentMoves.slice(-6));
-        if (uniq.size <= 2) {
-          this.showUndoGuide = true;
+    // ==================== SHUFFLE WITH 33% SMART BOOST (Spec 6.3) ====================
+    applyBoostedShuffle(forceBoost = null) {
+      if (this.won) return { ok: false, reason: 'already_won' };
+      const poolSize = this.getShufflePoolSize();
+      if (poolSize < 2) return { ok: false, reason: 'no_shuffle' };
+
+      this._pushUndoFrame();
+      this.timerStarted = true;
+
+      // Collect all face-down tableau slots + all stock + all waste into one shuffle pool
+      const downSlots = [];
+      const pool = [];
+      for (let c = 0; c < 7; c++) {
+        for (let i = 0; i < this.tableau[c].length; i++) {
+          if (!this.tableau[c][i].faceUp) {
+            downSlots.push({ c, i });
+            pool.push(this.tableau[c][i]);
+          }
         }
       }
-      // Spec 5.4 & VFX 3.2: Joker hint check starting at move 50, every 10 moves
-      if (this.moves >= CFG.JOKER_HINT_FIRST_MOVE && (this.moves - CFG.JOKER_HINT_FIRST_MOVE) % CFG.JOKER_HINT_INTERVAL === 0) {
-        if (this.getFaceDownCount() > 3) {
-          this.showJokerHint = true;
+      const stockLen = this.stock.length + this.waste.length;
+      for (const c of this.stock) pool.push({ ...c, faceUp: false });
+      for (const c of this.waste) pool.push({ ...c, faceUp: false });
+
+      // Fisher-Yates shuffle
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+
+      // 33% Smart Boost (Spec 6.3): place at least 1 immediately playable card at top of Stock!
+      const boostTriggered = forceBoost !== null ? !!forceBoost : (Math.random() < CFG.SHUFFLE_BOOST_PROB);
+      let boostedCard = null;
+      if (boostTriggered && stockLen > 0) {
+        const usefulIdx = pool.findIndex((c) => {
+          const probe = { ...c, faceUp: true };
+          return this._findFoundationSlot(probe) !== -1 || this.tableau.some((_, ci) => this.canPlaceOnTableau(probe, ci));
+        });
+        if (usefulIdx !== -1) {
+          // Place at index `downSlots.length` (or `downSlots.length + drawCount - 1` for Draw-3 immediate top!)
+          const targetSlotInStock = Math.min(stockLen - 1, this.drawCount === 3 ? 2 : 0);
+          const targetPoolIdx = downSlots.length + targetSlotInStock;
+          [pool[usefulIdx], pool[targetPoolIdx]] = [pool[targetPoolIdx], pool[usefulIdx]];
+          boostedCard = pool[targetPoolIdx];
         }
       }
+
+      // Write back face-down slots & reset Stock/Waste cleanly
+      let pIdx = 0;
+      for (const slot of downSlots) {
+        const card = pool[pIdx++];
+        card.faceUp = false;
+        this.tableau[slot.c][slot.i] = card;
+      }
+      this.stock = pool.slice(pIdx).map((c) => ({ ...c, faceUp: false }));
+      this.waste = [];
+      this.wasteFanCount = 0;
+      this.stockPassesUsed = 0;
+      this.shufflesUsed += 1;
+      this.moves += 1;
+
+      return {
+        ok: true,
+        boostTriggered: !!boostedCard,
+        boostedCard,
+        poolSize: pool.length,
+      };
     }
 
     checkVictory() {
-      const total = this.foundations.reduce((sum, pile) => sum + pile.length, 0);
+      const total = this.foundations.reduce((sum, p) => sum + p.length, 0);
       if (total === 52) {
         this.won = true;
         return true;

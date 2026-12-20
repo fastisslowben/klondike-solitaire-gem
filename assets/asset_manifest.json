@@ -50,32 +50,53 @@
   },
   "card_backs": [
     {
+      "file": "assets/backs/back_club_blue.webp",
+      "width": 320,
+      "height": 456,
+      "aspect": "160:228 (1:1.425)",
+      "bytes": 43388
+    },
+    {
+      "file": "assets/backs/back_deep_navy.webp",
+      "width": 320,
+      "height": 456,
+      "aspect": "160:228 (1:1.425)",
+      "bytes": 41078
+    },
+    {
       "file": "assets/backs/back_crimson_classic.webp",
-      "width": 240,
-      "height": 360,
-      "aspect": "2:3",
-      "bytes": 33192
+      "width": 320,
+      "height": 456,
+      "aspect": "160:228 (1:1.425)",
+      "bytes": 46282
     },
     {
       "file": "assets/backs/back_cute_corgi.webp",
-      "width": 240,
-      "height": 360,
-      "aspect": "2:3",
-      "bytes": 18310
+      "width": 320,
+      "height": 456,
+      "aspect": "160:228 (1:1.425)",
+      "bytes": 23356
     },
     {
       "file": "assets/backs/back_botanical_fern.webp",
-      "width": 240,
-      "height": 360,
-      "aspect": "2:3",
-      "bytes": 26388
+      "width": 320,
+      "height": 456,
+      "aspect": "160:228 (1:1.425)",
+      "bytes": 35702
     },
     {
       "file": "assets/backs/back_starry_royal.webp",
-      "width": 240,
-      "height": 360,
-      "aspect": "2:3",
-      "bytes": 24916
+      "width": 320,
+      "height": 456,
+      "aspect": "160:228 (1:1.425)",
+      "bytes": 32740
+    },
+    {
+      "file": "assets/backs/back_royal_emerald.webp",
+      "width": 320,
+      "height": 456,
+      "aspect": "160:228 (1:1.425)",
+      "bytes": 40398
     }
   ],
   "court_cards": [

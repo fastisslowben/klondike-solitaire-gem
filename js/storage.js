@@ -1,13 +1,19 @@
 /**
- * Local persistence layer (localStorage) for Classic Klondike Solitaire.
+ * 100% IAA Local Persistence Layer (Zero Coins, Zero IAP, Zero Remove-Ads Paywall).
  * Stores every-move snapshots, Draw 1 / Draw 3 independent 17-metric stats,
- * progression (XP/Level/Coins/Jokers), Daily Challenge calendar & trophy snapshots,
- * 3-Act Jigsaw Puzzle state, 7-Color Streak Gift Boxes, Theme unlocks, and Settings.
+ * User XP & First-Try Streak progression, Daily Free Magic Wand quota,
+ * Daily Challenge calendar & 4-tier medals, 3-Act Puzzle progress,
+ * 8-theme & 7-back free/XP/RV unlocks, and 7-dimension IAA Anti-Force-Kill counters.
  */
 window.SolitaireApp = window.SolitaireApp || {};
 
 (function () {
   const CFG = window.SolitaireApp.CONFIG;
+
+  function todayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
 
   function createEmptyStatBucket() {
     return {
@@ -38,75 +44,78 @@ window.SolitaireApp = window.SolitaireApp || {};
 
   function createDefaultState() {
     return {
-      version: 1,
+      version: 2,
       installedAt: Date.now(),
       firstDealPlayed: false,
       dealCursor: 0,
       totalWins: 0,
+      totalGamesStarted: 0,
       totalPlaySeconds: 0,
-      coins: 120,
-      jokers: 1, // Spec 5.4: 1 free Joker initially
-      stars: 0,
-      level: 1,
 
-      settings: {
-        drawCount: 1,            // 1 or 3
-        scoreMode: 'standard',   // 'standard' | 'vegas' | 'vegas_cumulative'
-        quickPlay: true,         // Smart Tap <=3px / <=350ms
-        autoCollect: 'manual',   // 'manual' (pulse capsule) | 'auto'
-        autoHints: false,
-        showJokerBtn: true,
-        leftHand: false,
-        autoShrink: true,        // 0.85 Auto Pile Shrink + 260ms rebound
-        showTimer: true,
-        sound: true,
-        haptics: false,          // Default OFF per spec; 80ms throttle when ON
-        cardFace: 'classic',     // 'classic' | 'bigfont'
-        bgId: 'classic_green',
-        backId: 'crimson_classic',
+      // User XP & First-Try Streak (Spec 4.3)
+      xp: 0,
+      level: 1,
+      firstTryStreak: 0,
+      bestFirstTryStreak: 0,
+
+      // Magic Wand Daily Free (1/day) + RV Bonus Stock (Spec 6.3)
+      wand: {
+        dailyFreeDate: todayIso(),
+        dailyFreeRemaining: 1,
+        bonusStock: 0,
       },
 
-      unlockedBgs: ['classic_green', 'midnight_indigo'],
-      unlockedBacks: ['crimson_classic'],
-      unlockedFaces: ['classic', 'bigfont'],
+      settings: {
+        drawCount: 1,              // 1 or 3 (default 1)
+        scoreMode: 'standard',     // 'standard' | 'vegas' | 'vegas_cumulative'
+        leftHand: false,           // Default OFF
+        quickPlay: true,           // Quickplay / Auto-Complete (default ON)
+        showTimer: true,           // Default ON
+        victoryAnim: true,         // Victory waterfall animation (default ON)
+        draw1Show3Waste: false,    // Spec 4.3: Show last 3 waste cards in Draw-1 (default OFF)
+        sound: true,               // Zero BGM, SFX ON
+        haptics: false,            // Optional 9-level haptics (default OFF)
+        cardFace: 'standard',      // 'standard' | 'xlarge'
+        themeId: 'club_green',     // 1 of 8 built-in baize/pure themes + custom light
+        backId: 'club_blue',       // Default Standard Club Blue #6489A7
+        bannerTierOverride: 'auto',// 'auto' | 'small' (70px) | 'large' (140px) | 'none' (0px)
+      },
+
+      unlockedThemes: ['club_green', 'pure_green_a', 'pure_green_b'],
+      unlockedBacks: ['club_blue', 'deep_navy', 'royal_emerald'],
+      customPhotoDataUrl: null,
 
       stats: {
         draw1: createEmptyStatBucket(),
         draw3: createEmptyStatBucket(),
       },
 
-      // Daily Challenge calendar & frozen monthly trophy rules
       daily: {
-        completedDates: {},        // { 'YYYY-MM-DD': { score, timeSec, moves } }
-        trophyRuleSnapshots: {},   // { 'YYYY-MM': [{ tier, days, jokers, coins }] }
-        claimedTrophies: {},       // { 'YYYY-MM:1': true }
+        completedDates: {},
+        claimedTrophies: {},
       },
 
-      // Limited-Time 3-Act Jigsaw Puzzle Event (3x3, 6x6, 8x8)
       puzzle: {
         activeAct: 1,
-        unlocked: { 1: [], 2: [], 3: [] }, // array of revealed cell indices
+        unlocked: { 1: [], 2: [], 3: [] },
         claimedActs: [],
-        pendingPieces: 0,
       },
 
-      // 7-Color 3D Streak Gift Box Ladder (1..7)
-      streakBox: {
-        streakCount: 0,         // 0..7 in current ladder
-        claimedTiers: [],       // tiers claimed in current ladder (1..7)
-        unclaimedTiers: [],     // ready-to-open tiers
-        cyclesCompleted: 0,
-        lastLostStreak: 0,      // non-zero when streak break protection can be offered
-      },
-
-      // Monetization persistent fields
-      monetization: {
-        removeAds: false,        // Permanent buyout anti-downgrade lock
-        hasPaidOtherIap: false,  // Buying coins/jokers NEVER disables passive ads
-        dailyInterstitialCount: 0,
-        dailyCapDate: new Date().toISOString().slice(0, 10),
-        shopCoinsClaimCount: 0,
-        shopCoinsWindowStart: Date.now(),
+      // 100% IAA Cooldown 4-Tuple & 7-Dimension Anti-Force-Kill Persistent Counters (Spec 7.2)
+      iaa: {
+        cooldownTuple: { ...CFG.IAA.DEFAULT_COOLDOWN_TUPLE },
+        counters7D: {
+          newGames: 0,
+          wins: 0,
+          losses: 0,
+          replays: 0,
+          rewardedShown: 0,
+          forceKillAfterWin: 0,
+          forceKillDuringAd: 0,
+        },
+        // Crash/Force-kill lifecycle sentinels persisted on disk
+        pendingWinAd: false,
+        pendingAdPlaying: false,
       },
     };
   }
@@ -114,6 +123,7 @@ window.SolitaireApp = window.SolitaireApp || {};
   class StorageManager {
     constructor() {
       this.state = this._load();
+      this._refreshDailyWandQuota();
     }
 
     _load() {
@@ -121,8 +131,7 @@ window.SolitaireApp = window.SolitaireApp || {};
       try {
         const raw = localStorage.getItem(CFG.STORAGE_KEY);
         if (!raw) return def;
-        const parsed = JSON.parse(raw);
-        return this._deepMerge(def, parsed);
+        return this._deepMerge(def, JSON.parse(raw));
       } catch (_) {
         return def;
       }
@@ -146,16 +155,14 @@ window.SolitaireApp = window.SolitaireApp || {};
       try {
         localStorage.setItem(CFG.STORAGE_KEY, JSON.stringify(this.state));
       } catch (_) {
-        // Ignore storage quota errors
+        // Ignore quota errors
       }
     }
 
-    saveSnapshot(snapshotObj) {
+    saveSnapshot(snap) {
       try {
-        localStorage.setItem(CFG.SNAPSHOT_KEY, JSON.stringify(snapshotObj));
-      } catch (_) {
-        // Ignore
-      }
+        localStorage.setItem(CFG.SNAPSHOT_KEY, JSON.stringify(snap));
+      } catch (_) {}
     }
 
     loadSnapshot() {
@@ -170,16 +177,101 @@ window.SolitaireApp = window.SolitaireApp || {};
     clearSnapshot() {
       try {
         localStorage.removeItem(CFG.SNAPSHOT_KEY);
-      } catch (_) {
-        // Ignore
+      } catch (_) {}
+    }
+
+    _refreshDailyWandQuota() {
+      const t = todayIso();
+      if (this.state.wand.dailyFreeDate !== t) {
+        this.state.wand.dailyFreeDate = t;
+        this.state.wand.dailyFreeRemaining = 1;
+        this.save();
       }
+    }
+
+    getTotalWands() {
+      this._refreshDailyWandQuota();
+      return (this.state.wand.dailyFreeRemaining || 0) + (this.state.wand.bonusStock || 0);
+    }
+
+    consumeOneWand() {
+      this._refreshDailyWandQuota();
+      if (this.state.wand.dailyFreeRemaining > 0) {
+        this.state.wand.dailyFreeRemaining -= 1;
+        this.save();
+        return 'daily_free';
+      }
+      if (this.state.wand.bonusStock > 0) {
+        this.state.wand.bonusStock -= 1;
+        this.save();
+        return 'rv_bonus';
+      }
+      return null;
+    }
+
+    grantWandFromRV(count = 1) {
+      this.state.wand.bonusStock = (this.state.wand.bonusStock || 0) + count;
+      this.save();
     }
 
     getStatBucket(drawCount) {
       return drawCount === 3 ? this.state.stats.draw3 : this.state.stats.draw1;
     }
 
-    recordGameWin({ drawCount, scoreMode, score, timeSec, moves, usedUndo, dailyDate }) {
+    getFirstTryFlag() {
+      const s = Math.max(1, this.state.firstTryStreak);
+      let flag = CFG.XP.FIRST_TRY_FLAGS[0];
+      for (const f of CFG.XP.FIRST_TRY_FLAGS) {
+        if (s >= f.minStreak) flag = f;
+      }
+      return flag;
+    }
+
+    addXp(amount) {
+      this.state.xp += amount;
+      let leveledUp = false;
+      const unlockedByLevel = [];
+      let req = CFG.XP.getXpRequiredForNextLevel(this.state.level);
+      while (this.state.xp >= req) {
+        this.state.xp -= req;
+        this.state.level += 1;
+        leveledUp = true;
+        // Auto-unlock any themes/backs matching new XP level
+        for (const t of CFG.TABLE_THEMES) {
+          if (t.unlockType === 'level_or_rv' && t.unlockLevel <= this.state.level && !this.state.unlockedThemes.includes(t.id)) {
+            this.state.unlockedThemes.push(t.id);
+            unlockedByLevel.push(`桌面「${t.name}」`);
+          }
+        }
+        for (const b of CFG.CARD_BACKS) {
+          if (b.unlockType === 'level_or_rv' && b.unlockLevel <= this.state.level && !this.state.unlockedBacks.includes(b.id)) {
+            this.state.unlockedBacks.push(b.id);
+            unlockedByLevel.push(`牌背「${b.name}」`);
+          }
+        }
+        req = CFG.XP.getXpRequiredForNextLevel(this.state.level);
+      }
+      this.save();
+      return {
+        leveledUp,
+        level: this.state.level,
+        xp: this.state.xp,
+        xpReq: req,
+        unlockedByLevel,
+      };
+    }
+
+    getXpProgress() {
+      const req = CFG.XP.getXpRequiredForNextLevel(this.state.level);
+      return {
+        level: this.state.level,
+        xp: this.state.xp,
+        xpReq: req,
+        pct: Math.min(100, Math.round((this.state.xp / req) * 100)),
+      };
+    }
+
+    recordGameWin({ drawCount, scoreMode, score, timeSec, moves, usedUndo, isReplay, dailyDate }) {
       const b = this.getStatBucket(drawCount);
       b.wins += 1;
       if (!usedUndo) b.winsWithoutUndo += 1;
@@ -198,12 +290,8 @@ window.SolitaireApp = window.SolitaireApp || {};
         if (b.vegasMin === null || score < b.vegasMin) b.vegasMin = score;
         if (scoreMode === 'vegas_cumulative') {
           b.vegasCumCurrent += score;
-          if (b.vegasCumBest === null || b.vegasCumCurrent > b.vegasCumBest) {
-            b.vegasCumBest = b.vegasCumCurrent;
-          }
-          if (b.vegasCumCurrent > b.vegasCumHighest) {
-            b.vegasCumHighest = b.vegasCumCurrent;
-          }
+          if (b.vegasCumBest === null || b.vegasCumCurrent > b.vegasCumBest) b.vegasCumBest = b.vegasCumCurrent;
+          if (b.vegasCumCurrent > b.vegasCumHighest) b.vegasCumHighest = b.vegasCumCurrent;
         }
       }
 
@@ -217,47 +305,39 @@ window.SolitaireApp = window.SolitaireApp || {};
       if (b.minMoves === null || safeMoves < b.minMoves) b.minMoves = safeMoves;
       if (b.maxMoves === null || safeMoves > b.maxMoves) b.maxMoves = safeMoves;
 
-      // Global progression
+      // Global & First-Try Streak XP calculation (Spec 4.3)
       this.state.totalWins += 1;
       this.state.firstDealPlayed = true;
-
-      // Award XP Stars & check Level Up
-      const starsEarned = 10;
-      const levelUpInfo = this._addStars(starsEarned);
-
-      // Update 7-Color Streak Gift Box Ladder (1..7)
-      const sb = this.state.streakBox;
-      sb.lastLostStreak = 0;
-      if (sb.streakCount < 7) {
-        sb.streakCount += 1;
-        if (!sb.claimedTiers.includes(sb.streakCount) && !sb.unclaimedTiers.includes(sb.streakCount)) {
-          sb.unclaimedTiers.push(sb.streakCount);
+      if (!isReplay) {
+        this.state.firstTryStreak += 1;
+        if (this.state.firstTryStreak > this.state.bestFirstTryStreak) {
+          this.state.bestFirstTryStreak = this.state.firstTryStreak;
         }
+      } else {
+        this.state.firstTryStreak = 0;
       }
 
-      // Daily Challenge completion & monthly rule snapshot lock
+      const flag = this.getFirstTryFlag();
+      const xpEarned = Math.round(CFG.XP.BASE_WIN_XP * flag.mult);
+      const xpInfo = this.addXp(xpEarned);
+
+      // Daily Challenge completion & medal check
       let dailyResult = null;
       if (dailyDate) {
         this.state.daily.completedDates[dailyDate] = { score, timeSec: safeTime, moves: safeMoves };
-        const ym = dailyDate.slice(0, 7);
-        if (!this.state.daily.trophyRuleSnapshots[ym]) {
-          this.state.daily.trophyRuleSnapshots[ym] = CFG.DAILY_TROPHIES.map((t) => ({
-            tier: t.tier, days: t.days, jokers: t.jokers, coins: t.coins,
-          }));
-        }
-        dailyResult = this.checkDailyTrophies(ym);
+        dailyResult = this.checkDailyTrophies(dailyDate.slice(0, 7));
       }
 
-      // Unlock 1 piece in active 3-Act Jigsaw Puzzle
-      const puzzleUnlockedPiece = this.unlockNextPuzzlePiece();
+      // Puzzle fragment progress
+      const puzzlePiece = this.unlockNextPuzzlePiece();
 
       this.save();
       return {
-        starsEarned,
-        levelUpInfo,
-        newBoxTier: sb.unclaimedTiers.length ? sb.unclaimedTiers[sb.unclaimedTiers.length - 1] : null,
+        xpEarned,
+        flag,
+        xpInfo,
         dailyResult,
-        puzzleUnlockedPiece,
+        puzzlePiece,
         isNewBestScore: scoreMode === 'standard' && b.stdBest === score && b.stdCount > 1,
         isNewBestTime: b.bestTime === safeTime && b.wins > 1,
         isNewBestMoves: b.minMoves === safeMoves && b.wins > 1,
@@ -268,68 +348,11 @@ window.SolitaireApp = window.SolitaireApp || {};
       const b = this.getStatBucket(drawCount);
       b.losses += 1;
       b.currentStreak = 0;
+      this.state.firstTryStreak = 0;
       if (scoreMode === 'vegas_cumulative') {
         b.vegasCumCurrent += score;
       }
-      const sb = this.state.streakBox;
-      if (sb.streakCount > 0) {
-        sb.lastLostStreak = sb.streakCount;
-        sb.streakCount = 0;
-        sb.claimedTiers = [];
-        sb.unclaimedTiers = [];
-      }
       this.save();
-    }
-
-    restoreBrokenStreak() {
-      const sb = this.state.streakBox;
-      if (sb.lastLostStreak > 0) {
-        sb.streakCount = sb.lastLostStreak;
-        sb.lastLostStreak = 0;
-        this.save();
-        return true;
-      }
-      return false;
-    }
-
-    _getLevelReq(lvl) {
-      const curve = CFG.LEVEL_CURVE;
-      for (const row of curve) {
-        if (row.level === lvl) return row;
-      }
-      return { level: lvl, starsReq: 750 + Math.max(0, lvl - 20) * 50, baseCoins: 30 };
-    }
-
-    _addStars(amount) {
-      this.state.stars += amount;
-      let leveledUp = false;
-      let baseCoins = 10;
-      let nextReq = this._getLevelReq(this.state.level);
-      while (this.state.stars >= nextReq.starsReq) {
-        this.state.stars -= nextReq.starsReq;
-        this.state.level += 1;
-        leveledUp = true;
-        baseCoins = nextReq.baseCoins || 10;
-        nextReq = this._getLevelReq(this.state.level);
-      }
-      return {
-        leveledUp,
-        level: this.state.level,
-        stars: this.state.stars,
-        starsReq: nextReq.starsReq,
-        baseCoins,
-      };
-    }
-
-    getLevelProgress() {
-      const req = this._getLevelReq(this.state.level);
-      return {
-        level: this.state.level,
-        stars: this.state.stars,
-        starsReq: req.starsReq,
-        baseCoins: req.baseCoins,
-        pct: Math.min(100, Math.round((this.state.stars / req.starsReq) * 100)),
-      };
     }
 
     checkDailyTrophies(ym) {
@@ -343,11 +366,15 @@ window.SolitaireApp = window.SolitaireApp || {};
         const key = `${ym}:${t.tier}`;
         if (winsInMonth >= reqDays && !this.state.daily.claimedTrophies[key]) {
           this.state.daily.claimedTrophies[key] = true;
-          this.state.coins += t.coins;
-          this.state.jokers += t.jokers;
+          this.grantWandFromRV(t.wandBonus);
+          this.addXp(t.xpBonus);
+          if (!this.state.unlockedBacks.includes('starry_royal')) {
+            this.state.unlockedBacks.push('starry_royal');
+          }
           newlyEarned.push(t);
         }
       }
+      this.save();
       return { winsInMonth, newlyEarned };
     }
 
@@ -359,7 +386,6 @@ window.SolitaireApp = window.SolitaireApp || {};
       const unlocked = p.unlocked[actNum] || [];
       if (unlocked.length >= actCfg.totalPieces) return null;
 
-      // Pick deterministic scenic order (spiral/pseudo-random)
       const remaining = [];
       for (let i = 0; i < actCfg.totalPieces; i++) {
         if (!unlocked.includes(i)) remaining.push(i);
@@ -372,44 +398,19 @@ window.SolitaireApp = window.SolitaireApp || {};
       let actCompleted = false;
       if (unlocked.length >= actCfg.totalPieces && !p.claimedActs.includes(actNum)) {
         p.claimedActs.push(actNum);
-        this.state.coins += actCfg.rewardCoins;
-        this.state.jokers += actCfg.rewardJokers;
+        this.addXp(actNum === 1 ? 300 : actNum === 2 ? 600 : 1200);
+        this.grantWandFromRV(actNum === 1 ? 1 : actNum === 2 ? 2 : 4);
         actCompleted = true;
-        if (actNum < 3) {
-          p.activeAct = actNum + 1;
-        }
+        if (actNum < 3) p.activeAct = actNum + 1;
       }
       this.save();
       return { act: actNum, pieceIndex: pick, totalUnlocked: unlocked.length, totalPieces: actCfg.totalPieces, actCompleted };
     }
 
-    claimStreakBox(tier) {
-      const sb = this.state.streakBox;
-      const box = CFG.STREAK_BOXES.find((b) => b.tier === tier);
-      if (!box) return null;
-      if (!sb.unclaimedTiers.includes(tier)) return null;
-      sb.unclaimedTiers = sb.unclaimedTiers.filter((t) => t !== tier);
-      if (!sb.claimedTiers.includes(tier)) sb.claimedTiers.push(tier);
-      this.state.coins += box.coins;
-      this.state.jokers += box.jokers;
-
-      // Cycle reset once all 7 boxes opened
-      if (sb.claimedTiers.length >= 7) {
-        sb.cyclesCompleted += 1;
-        sb.streakCount = 0;
-        sb.claimedTiers = [];
-        sb.unclaimedTiers = [];
-      }
-      this.save();
-      return box;
-    }
-
     resetStats(drawCount) {
-      if (drawCount === 3) {
-        this.state.stats.draw3 = createEmptyStatBucket();
-      } else if (drawCount === 1) {
-        this.state.stats.draw1 = createEmptyStatBucket();
-      } else {
+      if (drawCount === 3) this.state.stats.draw3 = createEmptyStatBucket();
+      else if (drawCount === 1) this.state.stats.draw1 = createEmptyStatBucket();
+      else {
         this.state.stats.draw1 = createEmptyStatBucket();
         this.state.stats.draw3 = createEmptyStatBucket();
       }
@@ -439,12 +440,11 @@ window.SolitaireApp = window.SolitaireApp || {};
       const avgTime = b.wins > 0 ? Math.round(b.totalWinTime / b.wins) : null;
       const avgMoves = b.wins > 0 ? Math.round(b.totalWinMoves / b.wins) : null;
 
-      // All 17+ Spec Section 4.5 Metrics explicitly enumerated
       return [
         { key: 'wins', label: '胜场数 (Wins)', value: String(b.wins) },
         { key: 'losses', label: '负场数 (Losses)', value: String(b.losses) },
         { key: 'winRate', label: '胜率 (Win Rate)', value: winRate },
-        { key: 'winsNoUndo', label: '无撤销胜场', value: String(b.winsWithoutUndo) },
+        { key: 'winsNoUndo', label: '无撤回胜场', value: String(b.winsWithoutUndo) },
         { key: 'stdBest', label: '标准最高分', value: fmtScore(b.stdBest) },
         { key: 'stdAvg', label: '标准平均分', value: fmtScore(avgStd) },
         { key: 'stdMin', label: '标准最低分', value: fmtScore(b.stdMin) },

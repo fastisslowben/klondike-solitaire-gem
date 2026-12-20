@@ -4,267 +4,212 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>经典纸牌接龙 · Classic Klondike Solitaire</title>
-  <link rel="preload" as="image" href="assets/bg/bg_classic_green.webp" fetchpriority="high">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="desktop-stage">
-    <div id="app-shell" class="phone-frame" data-view="home" data-face="classic" data-lefthand="false" data-banner="hidden">
-      <!-- Dynamic Tablecloth Background Layer (Z=0) -->
-      <div class="bg-layer" aria-hidden="true">
-        <img id="table-bg-img" src="assets/bg/bg_classic_green.webp" alt="" width="750" height="1624" fetchpriority="high">
-        <div id="sakura-layer" class="sakura-layer"></div>
+  <div id="app-root" class="app-root" data-layout="portrait" data-face="standard" data-lefthand="false" data-daily="false" data-polarity="normal" data-banner-tier="none" data-banner-design-px="0">
+    <!-- ==================== PROCEDURAL CLUB BAIZE LAYER (Z=0) ==================== -->
+    <div class="bg-layer" aria-hidden="true">
+      <canvas id="table-bg-canvas" class="table-bg-canvas"></canvas>
+      <img id="custom-photo-img" class="custom-photo-img" alt="" hidden>
+      <div id="daily-darken-layer" class="daily-darken-layer"></div>
+      <div id="polarity-guard-layer" class="polarity-guard-layer"></div>
+    </div>
+
+    <!-- ==================== PERFORMANCE PRAISE CAPSULE TOAST (Top-Layer Popover) ==================== -->
+    <div id="praise-toast" class="praise-toast" popover="manual" role="status" aria-live="polite" hidden>
+      <span id="praise-toast-text">🌟 行云流水！大师级速通表现！</span>
+    </div>
+
+    <!-- Non-blocking subtle status toast -->
+    <div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+    <!-- ==================== TOP 3-ELEMENT DARK-TRANSLUCENT HUD (Z=60) ==================== -->
+    <header id="game-hud" class="game-hud">
+      <div class="hud-left-slot">
+        <button type="button" id="btn-open-profile" class="hud-pill-btn hud-xp-pill" title="XP等级与外观/拼图" aria-label="XP等级与主题">
+          <span class="xp-star" aria-hidden="true">★</span>
+          <span id="hud-level-val" class="tabular-num">Lv.1</span>
+        </button>
       </div>
 
-      <!-- ==================== HOME LOBBY VIEW ==================== -->
-      <section id="view-home" class="view view-home" aria-label="游戏大厅">
-        <header class="home-topbar">
-          <div class="wallet-group">
-            <button type="button" id="btn-home-coins" class="pill-badge pill-coins" aria-label="金币余额">
-              <span class="coin-dot" aria-hidden="true">🪙</span>
-              <span id="home-coins-val" class="tabular-num">120</span>
-            </button>
-            <button type="button" id="btn-home-jokers" class="pill-badge pill-joker" aria-label="万能卡数量">
-              <span aria-hidden="true">🃏</span>
-              <span id="home-jokers-val" class="tabular-num">1</span>
-            </button>
-            <span id="home-level-badge" class="pill-badge pill-level">Lv.1</span>
-          </div>
-          <div class="topbar-actions">
-            <button type="button" id="btn-home-monetization" class="icon-pill-btn" title="商业化门控状态模拟器" aria-label="商业化门控状态">
-              <span id="home-noads-tag">AD门控</span>
-            </button>
-            <button type="button" id="btn-home-settings" class="icon-circle-btn" aria-label="设置">⚙️</button>
-          </div>
-        </header>
-
-        <main class="home-main">
-          <div class="home-hero-brand">
-            <div class="brand-emblem" aria-hidden="true">
-              <span class="suit-chip red">♥</span>
-              <span class="suit-chip black">♠</span>
-              <span class="suit-chip red">♦</span>
-              <span class="suit-chip black">♣</span>
-            </div>
-            <h1 class="home-title">经典纸牌接龙</h1>
-            <p class="home-subtitle">KLONDIKE SOLITAIRE · 护眼大字 · 顺风活局</p>
-          </div>
-
-          <!-- Daily Challenge Hero Card -->
-          <article class="home-card card-daily" id="home-card-daily">
-            <div class="home-card-head">
-              <div>
-                <h2 class="home-card-title">每日挑战 · <span id="home-daily-date">今日</span></h2>
-                <p class="home-card-sub">月度皇冠进度 <strong id="home-daily-count">0</strong> 天 (3/10/20/31 档)</p>
-              </div>
-              <button type="button" id="btn-open-daily" class="btn-chip-primary">去挑战</button>
-            </div>
-            <div class="trophy-strip">
-              <div class="trophy-mini" data-tier="1">
-                <img src="assets/trophies/trophy_tier1_starter.png" alt="3天启程皇冠" width="44" height="44">
-                <span>3天</span>
-              </div>
-              <div class="trophy-mini" data-tier="2">
-                <img src="assets/trophies/trophy_tier2_bronze.png" alt="10天青铜皇冠" width="44" height="44">
-                <span>10天</span>
-              </div>
-              <div class="trophy-mini" data-tier="3">
-                <img src="assets/trophies/trophy_tier3_silver.png" alt="20天白银皇冠" width="44" height="44">
-                <span>20天</span>
-              </div>
-              <div class="trophy-mini" data-tier="4">
-                <img src="assets/trophies/trophy_tier4_gold.png" alt="31天璀璨金冠" width="44" height="44">
-                <span>31天</span>
-              </div>
-            </div>
-          </article>
-
-          <!-- Limited-Time 3-Act Jigsaw Puzzle Event Card -->
-          <article class="home-card card-puzzle" id="home-card-puzzle">
-            <div class="puzzle-card-row">
-              <img id="home-puzzle-thumb" class="puzzle-mini-thumb" src="assets/puzzles/puzzle_act1.webp" alt="三幕拼图活动封面" width="64" height="64">
-              <div class="puzzle-card-info">
-                <h2 class="home-card-title" id="home-puzzle-title">限时三幕拼图 · 第一幕 3×3</h2>
-                <p class="home-card-sub" id="home-puzzle-sub">已揭晓 0 / 9 块 · 集齐解锁高清画作与大奖</p>
-                <div class="mini-progress-track">
-                  <div id="home-puzzle-bar" class="mini-progress-fill" style="width: 0%;"></div>
-                </div>
-              </div>
-              <button type="button" id="btn-open-puzzle" class="btn-chip-accent">查看</button>
-            </div>
-          </article>
-
-          <!-- 7-Color 3D Streak Gift Box Ladder -->
-          <article class="home-card card-streak" id="home-card-streak">
-            <div class="home-card-head">
-              <div>
-                <h2 class="home-card-title">7 色连胜礼盒阶梯</h2>
-                <p class="home-card-sub" id="home-streak-sub">当前连胜 0 / 7 · 每胜 1 局解锁对应 3D 礼盒</p>
-              </div>
-              <button type="button" id="btn-open-gifts" class="btn-chip-outline">礼盒墙</button>
-            </div>
-            <div id="home-streak-boxes" class="streak-box-strip"></div>
-          </article>
-
-          <!-- Primary CTA & Secondary Navigation -->
-          <div class="home-cta-area">
-            <button type="button" id="btn-home-play" class="btn-primary-cta btn-full">开始破冰首局</button>
-            <div class="home-sub-grid">
-              <button type="button" id="btn-home-newmenu" class="btn-white-card">🃏 新牌局</button>
-              <button type="button" id="btn-home-shop" class="btn-white-card">🎨 主题商店</button>
-              <button type="button" id="btn-home-stats" class="btn-white-card">📊 17项统计</button>
-            </div>
-          </div>
-        </main>
-      </section>
-
-      <!-- ==================== IN-GAME BOARD VIEW ==================== -->
-      <section id="view-game" class="view view-game" aria-label="牌桌对局" hidden>
-        <!-- Top HUD Header (Z=60) -->
-        <header class="game-hud" id="game-hud">
-          <button type="button" id="btn-back-home" class="hud-icon-btn" aria-label="返回大厅">🏠</button>
-          <div class="hud-metrics">
-            <div class="hud-metric">
-              <span class="hud-label" id="hud-score-label">分数</span>
-              <span class="hud-val tabular-num" id="hud-score">0</span>
-            </div>
-            <div class="hud-metric" id="hud-time-wrap">
-              <span class="hud-label">时间</span>
-              <span class="hud-val tabular-num" id="hud-time">00:00</span>
-            </div>
-            <div class="hud-metric">
-              <span class="hud-label">步数</span>
-              <span class="hud-val tabular-num" id="hud-moves">0</span>
-            </div>
-          </div>
-          <div class="hud-right-tools">
-            <button type="button" id="btn-game-joker" class="hud-joker-btn" title="紫金霓虹万能卡破局" aria-label="使用万能卡">
-              <img src="assets/joker/joker_wild.webp" alt="" width="20" height="30">
-              <span id="hud-joker-count" class="tabular-num">1</span>
-            </button>
-            <button type="button" id="btn-game-monetization" class="hud-sim-badge" title="商业化门控模拟器" aria-label="商业化状态">AD</button>
-          </div>
-        </header>
-        <div class="hud-shadow-band" aria-hidden="true"></div>
-
-        <!-- Main Card Table Playable Stage -->
-        <main id="board-stage" class="board-stage">
-          <!-- Static Base Slots (Z=10) -->
-          <div id="slots-layer" class="slots-layer"></div>
-          <!-- Static Cards Layer (Z=20) -->
-          <div id="cards-layer" class="cards-layer"></div>
-          <!-- Flight / Hint Ghost / Gold Glow Layer (Z=30) -->
-          <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
-          <!-- Drag Floating Stack Layer (Z=40) -->
-          <div id="drag-layer" class="drag-layer" aria-hidden="true"></div>
-          <!-- VFX Particles Canvas (Z=50) -->
-          <canvas id="particle-canvas" class="vfx-canvas" aria-hidden="true"></canvas>
-          <!-- Classic Victory Waterfall Cascade Canvas (Z=55) -->
-          <canvas id="cascade-canvas" class="cascade-canvas"></canvas>
-          <div id="cascade-skip-hint" class="cascade-skip-hint" aria-live="polite">点击屏幕任意处跳过瀑布特效 →</div>
-
-          <!-- Non-blocking Manual Breathing Capsule: Auto-Complete! -->
-          <button type="button" id="btn-autocomplete" class="autocomplete-capsule" hidden>
-            ✨ 自动完成！
-          </button>
-
-          <!-- Mode & Deal Pill (subtle non-intrusive status indicator) -->
-          <div id="board-mode-badge" class="board-mode-badge" aria-live="polite">翻1张 · 标准</div>
-        </main>
-
-        <!-- Bottom 5-Key Ergonomic Navigation Bar (Z=60, min 48x48dp tap targets) -->
-        <nav class="game-bottom-nav" aria-label="牌桌操作栏">
-          <button type="button" id="nav-settings" class="nav-btn">
-            <span class="nav-ico" aria-hidden="true">⚙️</span>
-            <span class="nav-txt">设置</span>
-          </button>
-          <button type="button" id="nav-shop" class="nav-btn">
-            <span class="nav-ico" aria-hidden="true">🎨</span>
-            <span class="nav-txt">主题</span>
-          </button>
-          <button type="button" id="nav-newgame" class="nav-btn">
-            <span class="nav-ico" aria-hidden="true">🃏</span>
-            <span class="nav-txt">新牌局</span>
-          </button>
-          <button type="button" id="nav-hint" class="nav-btn">
-            <span class="nav-ico" aria-hidden="true">💡</span>
-            <span class="nav-txt">提示</span>
-          </button>
-          <button type="button" id="nav-undo" class="nav-btn">
-            <span class="nav-ico" aria-hidden="true">↩️</span>
-            <span class="nav-txt">撤销</span>
-          </button>
-        </nav>
-      </section>
-
-      <!-- Physically Isolated 50dp Bottom Banner Ad Slot (Collapses when Remove Ads is ON) -->
-      <aside id="banner-slot" class="banner-slot" aria-label="底部横幅广告位">
-        <div class="banner-inner">
-          <span class="banner-tag">AD · 50dp 物理隔离槽</span>
-          <span id="banner-status-text" class="banner-text">经典纸牌精选推荐 · 不遮挡底栏</span>
-          <button type="button" id="btn-banner-remove" class="banner-cta">去广告</button>
+      <!-- Strict 3-Element Core Trio: Score / Time / Moves (Contrast > 15:1) -->
+      <div class="hud-trio" aria-label="对局状态">
+        <div class="hud-metric">
+          <span class="hud-label" id="hud-score-label">得分</span>
+          <span class="hud-val tabular-num" id="hud-score">0</span>
         </div>
+        <div class="hud-metric" id="hud-time-wrap">
+          <span class="hud-label">用时</span>
+          <span class="hud-val tabular-num" id="hud-time">00:00</span>
+        </div>
+        <div class="hud-metric">
+          <span class="hud-label">步数</span>
+          <span class="hud-val tabular-num" id="hud-moves">0</span>
+        </div>
+      </div>
+
+      <div class="hud-right-slot">
+        <button type="button" id="btn-open-iaa" class="hud-pill-btn hud-iaa-pill" title="100% IAA 广告状态与反强杀模拟器" aria-label="IAA状态">IAA</button>
+      </div>
+    </header>
+
+    <!-- ==================== MAIN PLAY AREA (PORTRAIT + TABLET LANDSCAPE RAILS) ==================== -->
+    <div class="workspace-body">
+      <!-- Landscape Left Rail (Visible in Tablet Landscape >=900px wide) -->
+      <aside class="landscape-rail rail-left" aria-label="左侧快捷工具栏">
+        <button type="button" class="rail-btn" data-action="settings"><span class="rail-ico">⚙️</span><span>设置</span></button>
+        <button type="button" class="rail-btn" data-action="themes"><span class="rail-ico">🎨</span><span>主题外观</span></button>
+        <button type="button" class="rail-btn" data-action="stats"><span class="rail-ico">📊</span><span>17项统计</span></button>
+        <button type="button" class="rail-btn" data-action="puzzle"><span class="rail-ico">🧩</span><span>三幕拼图</span></button>
+        <button type="button" class="rail-btn" data-action="iaa"><span class="rail-ico">🛡️</span><span>IAA 诊断</span></button>
       </aside>
 
-      <!-- Non-blocking Toast Layer -->
-      <div id="toast-host" class="toast-host" aria-live="polite"></div>
+      <!-- Card Table Playable Stage (Z=10..55) -->
+      <main id="board-stage" class="board-stage" aria-label="经典纸牌接龙牌桌">
+        <!-- Base Recessed Slots (Z=10) -->
+        <div id="slots-layer" class="slots-layer"></div>
+        <!-- Static Cards (Z=20) -->
+        <div id="cards-layer" class="cards-layer"></div>
+        <!-- Animation / Hint Ghost / 3D Flip / Shuffle Flight Layer (Z=30) -->
+        <div id="fx-layer" class="fx-layer" aria-hidden="true"></div>
+        <!-- Active Dragged Card Stack Layer (Z=40, Input Layer) -->
+        <div id="drag-layer" class="drag-layer" aria-hidden="true"></div>
+        <!-- Local Stack Particle Canvas (Z=50) -->
+        <canvas id="particle-canvas" class="vfx-canvas" aria-hidden="true"></canvas>
+        <!-- Classic Bouncing Waterfall Cascade Canvas (Z=55) -->
+        <canvas id="cascade-canvas" class="cascade-canvas"></canvas>
+        <div id="cascade-skip-hint" class="cascade-skip-hint">点击屏幕任意处跳过瀑布庆典 →</div>
 
-      <!-- ==================== NATIVE <dialog> MODALS ==================== -->
+        <!-- Auto-Complete / Quickplay Trigger Capsule -->
+        <button type="button" id="btn-autocomplete" class="jelly-btn jelly-green autocomplete-capsule" hidden>
+          ✨ 自动收牌
+        </button>
 
-      <!-- 1. New Game Menu Dialog -->
-      <dialog id="dlg-newgame" class="modal-dialog" closedby="any" aria-labelledby="dlg-newgame-title">
-        <div class="modal-card">
-          <div class="modal-head">
-            <h1 id="dlg-newgame-title" class="modal-title">新牌局选择</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-newgame" aria-label="关闭">✕</button>
-          </div>
-          <p class="modal-desc">全部活局均经算法可解性验证，保障顺畅心流体验。</p>
+        <!-- Floating Compact Assist Dock (Magic Wand + Boost Shuffle + Themes/Puzzle) in Portrait -->
+        <div class="assist-dock" id="assist-dock" aria-label="魔棒与洗牌辅助">
+          <button type="button" id="btn-board-wand" class="assist-chip assist-wand" title="魔棒：暗牌优先抽出关键牌">
+            <span aria-hidden="true">🪄</span>
+            <span>魔棒</span>
+            <span id="wand-badge" class="assist-badge tabular-num">1</span>
+          </button>
+          <button type="button" id="btn-board-shuffle" class="assist-chip assist-shuffle" title="33% 助推洗牌 (550+450+250+450ms)">
+            <span aria-hidden="true">🔀</span>
+            <span>洗牌</span>
+          </button>
+          <button type="button" id="btn-board-themes" class="assist-chip" title="8套呢绒主题与牌面牌背">
+            <span aria-hidden="true">🎨</span>
+            <span>外观</span>
+          </button>
+          <button type="button" id="btn-board-puzzle" class="assist-chip" title="三幕拼图收集">
+            <span aria-hidden="true">🧩</span>
+            <span>拼图</span>
+          </button>
+          <span id="board-mode-pill" class="board-mode-pill">抽1 · 标准</span>
+        </div>
+      </main>
+
+      <!-- Landscape Right Rail (Visible in Tablet Landscape >=900px wide) -->
+      <aside class="landscape-rail rail-right" aria-label="右侧核心操作栏">
+        <button type="button" class="rail-btn" data-action="daily"><span class="rail-ico">📅</span><span>每日挑战</span></button>
+        <button type="button" class="rail-btn" data-action="newgame"><span class="rail-ico">🃏</span><span>新局</span></button>
+        <button type="button" class="rail-btn rail-wand" data-action="wand"><span class="rail-ico">🪄</span><span>魔棒 <b id="rail-wand-cnt">1</b></span></button>
+        <button type="button" class="rail-btn" data-action="shuffle"><span class="rail-ico">🔀</span><span>洗牌</span></button>
+        <button type="button" class="rail-btn" data-action="hint"><span class="rail-ico">💡</span><span>提示</span></button>
+        <button type="button" class="rail-btn" data-action="undo"><span class="rail-ico">↩️</span><span>撤回</span></button>
+      </aside>
+    </div>
+
+    <!-- ==================== PORTRAIT BOTTOM 5-KEY TOOLBAR (Z=60) ==================== -->
+    <nav id="bottom-nav" class="bottom-nav" aria-label="底部操作栏">
+      <button type="button" id="nav-settings" class="nav-btn">
+        <span class="nav-ico" aria-hidden="true">⚙️</span>
+        <span class="nav-txt">设置</span>
+      </button>
+      <button type="button" id="nav-daily" class="nav-btn">
+        <span class="nav-ico" aria-hidden="true">📅</span>
+        <span class="nav-txt">每日挑战</span>
+      </button>
+      <button type="button" id="nav-newgame" class="nav-btn">
+        <span class="nav-ico" aria-hidden="true">🃏</span>
+        <span class="nav-txt">新局</span>
+      </button>
+      <button type="button" id="nav-hint" class="nav-btn">
+        <span class="nav-ico" aria-hidden="true">💡</span>
+        <span class="nav-txt">提示</span>
+      </button>
+      <button type="button" id="nav-undo" class="nav-btn">
+        <span class="nav-ico" aria-hidden="true">↩️</span>
+        <span class="nav-txt">撤回</span>
+      </button>
+    </nav>
+
+    <!-- ==================== DUAL-TIER BANNER ISOLATION SLOT (0px / 70px / 140px) ==================== -->
+    <aside id="banner-slot" class="banner-slot" aria-label="100% IAA 底部横幅隔离槽">
+      <div class="banner-inner">
+        <span id="banner-tier-tag" class="banner-tag">IAA BANNER · 70px</span>
+        <span id="banner-status-text" class="banner-text">100% 纯广告物理隔离槽 · 不遮挡牌桌与底栏</span>
+      </div>
+    </aside>
+
+    <!-- ==================== GREEN-FRAMED MODALS (#428C31 + #7DAF4B, Scrim #000000CC) ==================== -->
+
+    <!-- 1. New Game Menu Modal -->
+    <dialog id="dlg-newgame" class="modal-dialog modal-l1" closedby="any" aria-labelledby="dlg-newgame-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h1 id="dlg-newgame-title" class="modal-title">选择新牌局</h1>
+          <button type="button" class="modal-close-btn" data-close-dialog="dlg-newgame" aria-label="关闭">✕</button>
+        </div>
+        <div class="modal-inner-panel">
+          <p class="panel-note">全部必可解活局均经确定性求解校验；零付费墙、随时畅玩。</p>
           <div class="modal-stack-btns">
-            <button type="button" id="btn-deal-winning" class="btn-primary-cta btn-full" autofocus>✨ 经典活局发牌 (Winning Deal)</button>
-            <button type="button" id="btn-deal-replay" class="btn-secondary-outline btn-full">🔁 重玩当前本局</button>
-            <button type="button" id="btn-deal-random" class="btn-secondary-outline btn-full">🎲 随机洗牌对局</button>
-            <button type="button" id="btn-deal-icebreaker" class="btn-secondary-outline btn-full">⚡ 破冰首局 (3秒收 A♣)</button>
-            <button type="button" id="btn-deal-deadlock-demo" class="btn-subtle-text btn-full">🧪 加载死局演示 (体验紫金万能卡破局)</button>
+            <button type="button" id="btn-deal-winning" class="jelly-btn jelly-green btn-full" autofocus>✨ 必可解活局 (Winning Deal)</button>
+            <button type="button" id="btn-deal-replay" class="jelly-btn jelly-darkgreen btn-full">🔁 重开当前本局</button>
+            <button type="button" id="btn-deal-random" class="jelly-btn jelly-blue btn-full">🎲 随机洗牌对局</button>
+            <button type="button" id="btn-deal-icebreaker" class="jelly-btn jelly-darkgreen btn-full">⚡ 破冰体验局 (第2列 A♣ 秒收)</button>
+            <button type="button" id="btn-deal-deadlock" class="jelly-btn jelly-red btn-full">🧪 加载死局演示 (体验魔棒与洗牌)</button>
           </div>
         </div>
-      </dialog>
+        <div class="modal-row-2">
+          <button type="button" id="btn-newgame-stats" class="jelly-btn jelly-blue btn-sm">📊 17项统计</button>
+          <button type="button" id="btn-newgame-themes" class="jelly-btn jelly-darkgreen btn-sm">🎨 8套桌面与外观</button>
+        </div>
+      </div>
+    </dialog>
 
-      <!-- 2. Deadlock (No More Moves) & Purple-Gold Neon Joker Rescue Dialog -->
-      <dialog id="dlg-deadlock" class="modal-dialog" closedby="any" aria-labelledby="dlg-deadlock-title">
-        <div class="modal-card">
-          <div class="modal-head">
-            <h1 id="dlg-deadlock-title" class="modal-title">暂无合法移动</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-deadlock" aria-label="关闭">✕</button>
-          </div>
-          <div class="joker-showcase">
-            <img src="assets/joker/joker_wild.webp" alt="紫金霓虹万能卡" width="96" height="144" class="joker-card-art">
-            <div class="joker-showcase-copy">
-              <div class="joker-badge">紫金霓虹万能卡 · 破局神器</div>
-              <p>立即穿透牌阵提取关键压底牌并飞入收牌槽，瞬间打破死锁！</p>
-              <p class="joker-stock-line">当前库存：<strong id="deadlock-joker-stock">1</strong> 张</p>
-            </div>
-          </div>
+    <!-- 2. Dual-State Deadlock Modal ('无步可走' vs '无牌可洗', Wand(RV Gold) -> Shuffle -> Undo -> Replay) -->
+    <dialog id="dlg-deadlock" class="modal-dialog modal-l1" closedby="any" aria-labelledby="dlg-deadlock-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h1 id="dlg-deadlock-title" class="modal-title">无步可走</h1>
+          <button type="button" class="modal-close-btn" data-close-dialog="dlg-deadlock" aria-label="关闭">✕</button>
+        </div>
+        <div class="modal-inner-panel">
+          <div class="deadlock-state-badge" id="deadlock-state-badge">状态：无步可走 · 暗牌/牌库可助推洗牌</div>
+          <p id="deadlock-desc" class="panel-note">使用【魔棒】可暗牌优先直接抽出关键牌破局，或尝试【33% 智能助推洗牌】重新展开局面。</p>
           <div class="modal-stack-btns">
-            <button type="button" id="btn-deadlock-use-joker" class="btn-primary-cta btn-full" autofocus>🃏 使用紫金万能卡破局</button>
-            <button type="button" id="btn-deadlock-ad-joker" class="btn-secondary-outline btn-full">🎬 看激励视频免费领 1 张万能卡</button>
+            <!-- Priority 1: Magic Wand (Golden-Orange RV Conversion CTA, <= 2 gold buttons on screen) -->
+            <button type="button" id="btn-deadlock-wand" class="jelly-btn jelly-gold btn-full" autofocus>🪄 使用魔棒破局 (余 1 次)</button>
+            <!-- Priority 2: 33% Boost Shuffle -->
+            <button type="button" id="btn-deadlock-shuffle" class="jelly-btn jelly-green btn-full">🔀 33% 助推洗牌 (1.7s 演出)</button>
+            <!-- Priority 3 & 4: Undo -> Replay -->
             <div class="modal-row-2">
-              <button type="button" id="btn-deadlock-undo" class="btn-secondary-outline">↩️ 撤销回退</button>
-              <button type="button" id="btn-deadlock-replay" class="btn-secondary-outline">🔁 重玩本局</button>
+              <button type="button" id="btn-deadlock-undo" class="jelly-btn jelly-blue">↩️ 撤回一步</button>
+              <button type="button" id="btn-deadlock-replay" class="jelly-btn jelly-red">🔁 重开本局</button>
             </div>
-            <button type="button" id="btn-deadlock-new" class="btn-subtle-text btn-full">放弃并开启新活局</button>
           </div>
         </div>
-      </dialog>
+      </div>
+    </dialog>
 
-      <!-- 3. Victory Settlement & ×2/×3/×5 Oscillating Multiplier Wheel Dialog -->
-      <dialog id="dlg-victory" class="modal-dialog dialog-victory" aria-labelledby="dlg-victory-title">
-        <div class="victory-backdrop-img" aria-hidden="true">
-          <img src="assets/bg/victory_blur.webp" alt="" width="375" height="812">
+    <!-- 3. Victory Settlement & User XP Level Progression Modal -->
+    <dialog id="dlg-victory" class="modal-dialog modal-l1" aria-labelledby="dlg-victory-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h1 id="dlg-victory-title" class="modal-title">🏆 精彩通关！</h1>
         </div>
-        <div class="modal-card modal-victory-card">
-          <div class="celebration-ribbon">
-            <h1 id="dlg-victory-title">🎉 完美通关！</h1>
-          </div>
+        <div class="modal-inner-panel">
           <div class="victory-stats-grid">
             <div class="vstat-box">
               <span class="vstat-lbl">总得分</span>
@@ -284,369 +229,318 @@
           </div>
           <p id="vic-bonus-note" class="vic-bonus-note"></p>
 
-          <!-- XP Level Progress & Level-Up Badge -->
-          <div class="vic-xp-panel">
-            <div class="vic-xp-row">
-              <span class="prestige-pill" id="vic-level-pill">Lv.1</span>
-              <span id="vic-xp-text" class="vic-xp-text">经验 +10 ★</span>
+          <!-- User XP Bar + First-Try Streak Flag -->
+          <div class="xp-card">
+            <div class="xp-row">
+              <span id="vic-level-pill" class="xp-lvl-pill">Lv.1</span>
+              <span id="vic-flag-pill" class="xp-flag-pill">首通旗帜 ×1.0</span>
+              <span id="vic-xp-gain" class="xp-gain-txt">+100 XP</span>
             </div>
             <div class="xp-track">
-              <div id="vic-xp-fill" class="xp-fill" style="width: 50%;"></div>
+              <div id="vic-xp-fill" class="xp-fill" style="width: 35%;"></div>
             </div>
+            <div id="vic-xp-detail" class="xp-detail-txt">100 / 280 XP · 升级免费解锁更多俱乐部主题</div>
           </div>
 
-          <!-- Oscillating ×2 / ×3 / ×5 Pendulum Multiplier Wheel -->
-          <div class="wheel-panel" id="vic-wheel-panel">
-            <div class="wheel-header">
-              <span>🎯 奖励倍率轮盘</span>
-              <span id="vic-base-coins-lbl">基础奖励 +15 金币</span>
-            </div>
-            <div class="wheel-bar" aria-label="倍率指针区间">
-              <div class="wheel-seg seg-2">×2</div>
-              <div class="wheel-seg seg-3">×3</div>
-              <div class="wheel-seg seg-5">×5</div>
-              <div class="wheel-seg seg-3">×3</div>
-              <div class="wheel-seg seg-2">×2</div>
-              <div id="wheel-pointer" class="wheel-pointer" style="left: 50%;"></div>
-            </div>
-            <button type="button" id="btn-vic-wheel-ad" class="btn-primary-cta btn-full">
-              🎬 <span id="wheel-btn-label">看视频 ×5 领取 (+75 金币)</span>
-            </button>
-          </div>
-
-          <div class="vic-event-badges" id="vic-event-badges"></div>
-
-          <div class="modal-row-2 vic-footer-actions">
-            <button type="button" id="btn-vic-home" class="btn-secondary-outline">返回大厅</button>
-            <button type="button" id="btn-vic-next" class="btn-secondary-outline">直接领取 · 下一局</button>
-          </div>
-        </div>
-      </dialog>
-
-      <!-- 4. 7-Color 3D Streak Gift Box Wall & Lid-Pop Opening Stage Dialog -->
-      <dialog id="dlg-gift" class="modal-dialog" closedby="any" aria-labelledby="dlg-gift-title">
-        <div class="modal-card modal-wide">
-          <div class="modal-head">
-            <h1 id="dlg-gift-title" class="modal-title">7 色连胜 3D 礼盒</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-gift" aria-label="关闭">✕</button>
-          </div>
-          <p class="modal-desc" id="gift-desc">1~7 连胜逐阶解锁 7 色礼盒，盒盖弹开赢取金币与紫金万能卡！</p>
-
-          <!-- Streak Break Protection Banner (shown if streak was recently broken) -->
-          <div id="streak-protect-banner" class="streak-protect-banner" hidden>
-            <div>
-              <strong>🛡️ 连胜断连保护</strong>
-              <p>观看激励视频即可恢复您的 <span id="lost-streak-num">0</span> 连胜进度！</p>
-            </div>
-            <button type="button" id="btn-protect-streak" class="btn-chip-primary">看视频保护</button>
-          </div>
-
-          <!-- Interactive 3D Box Lid-Pop Stage -->
-          <div id="gift-open-stage" class="gift-open-stage">
-            <div class="gift-rays" aria-hidden="true"></div>
-            <div id="gift-actor" class="gift-actor">
-              <img id="gift-stage-base" src="assets/gifts/gift_1_base.png" alt="礼盒盒身" width="148" height="148" class="gift-sprite-base">
-              <img id="gift-stage-lid" src="assets/gifts/gift_1_lid.png" alt="礼盒盒盖" width="124" height="131" class="gift-sprite-lid">
-            </div>
-            <div id="gift-reward-popup" class="gift-reward-popup" hidden></div>
-          </div>
-
-          <!-- 7-Color Ladder Grid -->
-          <div id="gift-ladder-grid" class="gift-ladder-grid"></div>
+          <div id="vic-unlock-chips" class="vic-unlock-chips"></div>
 
           <div class="modal-stack-btns">
-            <button type="button" id="btn-gift-open-action" class="btn-primary-cta btn-full">🎁 开启当前礼盒</button>
+            <button type="button" id="btn-vic-rv-xp" class="jelly-btn jelly-gold btn-full">🎬 看激励视频 XP 翻倍 (+100 XP)</button>
+            <div class="modal-row-2">
+              <button type="button" id="btn-vic-replay" class="jelly-btn jelly-blue">🔁 重玩本局</button>
+              <button type="button" id="btn-vic-next" class="jelly-btn jelly-green" autofocus>✨ 下一活局</button>
+            </div>
           </div>
         </div>
-      </dialog>
+      </div>
+    </dialog>
 
-      <!-- 5. Daily Challenge Calendar & 4-Tier Monthly Crown Trophies Dialog -->
-      <dialog id="dlg-daily" class="modal-dialog" closedby="any" aria-labelledby="dlg-daily-title">
-        <div class="modal-card modal-wide">
-          <div class="modal-head">
-            <h1 id="dlg-daily-title" class="modal-title">每日挑战 · 月度皇冠</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-daily" aria-label="关闭">✕</button>
+    <!-- 4. Daily Challenge Calendar & 4-Tier Monthly Medals Modal -->
+    <dialog id="dlg-daily" class="modal-dialog modal-l1" closedby="any" aria-labelledby="dlg-daily-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h1 id="dlg-daily-title" class="modal-title">每日挑战 · 月度奖牌</h1>
+          <button type="button" class="modal-close-btn" data-close-dialog="dlg-daily" aria-label="关闭">✕</button>
+        </div>
+        <div class="modal-inner-panel">
+          <div class="daily-trophy-header">
+            <strong id="daily-month-label">2026年12月</strong>
+            <span id="daily-month-progress" class="pill-light">本月已胜 0 天</span>
           </div>
+          <div class="daily-trophy-row" id="daily-trophy-row"></div>
+          <div class="xp-track"><div id="daily-trophy-bar" class="xp-fill" style="width: 0%;"></div></div>
 
-          <!-- 4-Tier Monthly Crown Progress -->
-          <div class="daily-trophy-panel">
-            <div class="daily-trophy-header">
-              <span id="daily-month-label" class="month-title">2026年12月</span>
-              <span id="daily-month-progress" class="month-progress-pill">本月已胜 0 天</span>
-            </div>
-            <div class="daily-trophy-row" id="daily-trophy-row"></div>
-            <div class="xp-track"><div id="daily-trophy-bar" class="xp-fill" style="width: 0%;"></div></div>
-          </div>
-
-          <!-- Month Navigation & Calendar Grid -->
           <div class="cal-nav">
-            <button type="button" id="btn-cal-prev" class="btn-icon-sm" aria-label="上个月">◀</button>
+            <button type="button" id="btn-cal-prev" class="cal-arrow-btn" aria-label="上个月">◀</button>
             <strong id="cal-cur-ym">2026-12</strong>
-            <button type="button" id="btn-cal-next" class="btn-icon-sm" aria-label="下个月">▶</button>
+            <button type="button" id="btn-cal-next" class="cal-arrow-btn" aria-label="下个月">▶</button>
           </div>
           <div class="cal-weekdays" aria-hidden="true">
             <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
           </div>
           <div id="cal-grid" class="cal-grid"></div>
 
-          <div class="daily-footer">
-            <p id="daily-selected-info" class="daily-selected-info">选择今日或历史日期即可挑战/补签</p>
-            <div class="modal-row-2">
-              <button type="button" id="btn-daily-play" class="btn-primary-cta">开始挑战</button>
-              <button type="button" id="btn-daily-quick-makeup" class="btn-secondary-outline">🎬 视频补签</button>
-            </div>
+          <p id="daily-selected-info" class="panel-note text-center">选择今日或历史日期开始挑战（压暗仪式感 #00000040）</p>
+          <div class="modal-row-2">
+            <button type="button" id="btn-daily-play" class="jelly-btn jelly-green">开始每日挑战</button>
+            <button type="button" id="btn-daily-makeup" class="jelly-btn jelly-gold">🎬 激励补签</button>
           </div>
         </div>
-      </dialog>
+      </div>
+    </dialog>
 
-      <!-- 6. Limited-Time 3-Act Jigsaw Puzzle Event Dialog (3x3 / 6x6 / 8x8) -->
-      <dialog id="dlg-puzzle" class="modal-dialog" closedby="any" aria-labelledby="dlg-puzzle-title">
-        <div class="modal-card modal-wide">
-          <div class="modal-head">
-            <h1 id="dlg-puzzle-title" class="modal-title">限时三幕拼图活动</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-puzzle" aria-label="关闭">✕</button>
-          </div>
-
-          <div class="seg-tabs" role="tablist" aria-label="三幕拼图切换">
+    <!-- 5. 3-Act Jigsaw Puzzle Collection Modal (100% IAA: Earn via Wins & RV Double) -->
+    <dialog id="dlg-puzzle" class="modal-dialog modal-l1" closedby="any" aria-labelledby="dlg-puzzle-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h1 id="dlg-puzzle-title" class="modal-title">三幕拼图收集活动</h1>
+          <button type="button" class="modal-close-btn" data-close-dialog="dlg-puzzle" aria-label="关闭">✕</button>
+        </div>
+        <div class="modal-inner-panel">
+          <div class="seg-tabs" role="tablist">
             <button type="button" class="seg-tab is-active" data-puzzle-act="1">第一幕 3×3</button>
             <button type="button" class="seg-tab" data-puzzle-act="2">第二幕 6×6</button>
             <button type="button" class="seg-tab" data-puzzle-act="3">第三幕 8×8</button>
           </div>
-
           <div class="puzzle-meta-bar">
             <div>
               <strong id="puzzle-act-name">第一幕 · 晨光花语小屋</strong>
-              <p id="puzzle-act-progress" class="modal-desc-sm">已收集 0 / 9 块 · 通关奖励 +50 金币 +1 万能卡</p>
+              <p id="puzzle-act-progress" class="panel-note-sm">已收集 0 / 9 块</p>
             </div>
-            <span id="puzzle-act-badge" class="pill-mini">进行中</span>
+            <span id="puzzle-act-badge" class="pill-light">进行中</span>
           </div>
-
-          <!-- Real 13x13 Mosaic -> HD Artwork Tile Reveal Board -->
           <div class="puzzle-board-wrap">
             <div id="puzzle-grid" class="puzzle-grid" data-grid="3"></div>
           </div>
-
           <div class="modal-row-2">
-            <button type="button" id="btn-puzzle-reveal-one" class="btn-primary-cta">🧩 放入 1 块拼图 (20金币)</button>
-            <button type="button" id="btn-puzzle-play" class="btn-secondary-outline">去打牌赚碎片</button>
+            <button type="button" id="btn-puzzle-rv-double" class="jelly-btn jelly-gold">🎬 看视频领 2 块碎片</button>
+            <button type="button" class="jelly-btn jelly-darkgreen" data-close-dialog="dlg-puzzle">返回牌桌打牌</button>
           </div>
         </div>
-      </dialog>
+      </div>
+    </dialog>
 
-      <!-- 7. Appearance Theme Shop Dialog -->
-      <dialog id="dlg-shop" class="modal-dialog" closedby="any" aria-labelledby="dlg-shop-title">
-        <div class="modal-card modal-wide">
-          <div class="modal-head">
-            <h1 id="dlg-shop-title" class="modal-title">外观主题商店</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-shop" aria-label="关闭">✕</button>
-          </div>
-          <div class="shop-wallet-bar">
-            <span>🪙 金币：<strong id="shop-coins-val" class="tabular-num">120</strong></span>
-            <button type="button" id="btn-shop-free-coins" class="btn-chip-accent">🎬 看视频 +40 币</button>
-          </div>
-
-          <div class="seg-tabs" role="tablist" aria-label="主题分类">
-            <button type="button" class="seg-tab is-active" data-shop-tab="bg">桌布背景</button>
-            <button type="button" class="seg-tab" data-shop-tab="back">精致卡背</button>
-            <button type="button" class="seg-tab" data-shop-tab="face">护眼牌面</button>
-          </div>
-
-          <div id="shop-grid" class="shop-grid"></div>
+    <!-- 6. Appearance Customization Modal (8 Club Baize Themes + Custom Light + 7 Backs + Standard/XLarge Faces) -->
+    <dialog id="dlg-themes" class="modal-dialog modal-l1" closedby="any" aria-labelledby="dlg-themes-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h1 id="dlg-themes-title" class="modal-title">外观与主题定制 (免费/等级/RV)</h1>
+          <button type="button" class="modal-close-btn" data-close-dialog="dlg-themes" aria-label="关闭">✕</button>
         </div>
-      </dialog>
-
-      <!-- 8. Draw 1 / Draw 3 Independent 17-Metric Statistics Dialog -->
-      <dialog id="dlg-stats" class="modal-dialog" closedby="any" aria-labelledby="dlg-stats-title">
-        <div class="modal-card modal-wide">
-          <div class="modal-head">
-            <h1 id="dlg-stats-title" class="modal-title">对局数据统计 (17项)</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-stats" aria-label="关闭">✕</button>
+        <div class="modal-inner-panel">
+          <div class="xp-row compact-xp-row">
+            <span id="theme-xp-lvl" class="xp-lvl-pill">Lv.1</span>
+            <span id="theme-xp-desc" class="panel-note-sm">零内购：全部外观通过 XP 升级或激励视频免费解锁</span>
           </div>
-
-          <div class="seg-tabs" role="tablist" aria-label="翻牌模式统计切换">
-            <button type="button" class="seg-tab is-active" data-stats-mode="1">翻 1 张 (Draw 1)</button>
-            <button type="button" class="seg-tab" data-stats-mode="3">翻 3 张 (Draw 3)</button>
+          <div class="seg-tabs" role="tablist">
+            <button type="button" class="seg-tab is-active" data-theme-tab="bg">8套桌面主题</button>
+            <button type="button" class="seg-tab" data-theme-tab="back">7套牌背</button>
+            <button type="button" class="seg-tab" data-theme-tab="face">标准/XLarge牌面</button>
           </div>
+          <div id="theme-grid" class="theme-grid"></div>
+        </div>
+      </div>
+    </dialog>
 
+    <!-- 7. Draw 1 / Draw 3 Independent 17-Metric Statistics Modal -->
+    <dialog id="dlg-stats" class="modal-dialog modal-l1" closedby="any" aria-labelledby="dlg-stats-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h1 id="dlg-stats-title" class="modal-title">对局数据统计 (17项)</h1>
+          <button type="button" class="modal-close-btn" data-close-dialog="dlg-stats" aria-label="关闭">✕</button>
+        </div>
+        <div class="modal-inner-panel">
+          <div class="seg-tabs" role="tablist">
+            <button type="button" class="seg-tab is-active" data-stats-mode="1">抽 1 张 (Draw 1)</button>
+            <button type="button" class="seg-tab" data-stats-mode="3">抽 3 张 (Draw 3)</button>
+          </div>
           <dl id="stats-list" class="stats-dl"></dl>
-
-          <div class="modal-stack-btns">
-            <button type="button" id="btn-stats-reset" class="btn-danger-outline btn-full">🗑️ 重置当前模式统计</button>
-          </div>
+          <button type="button" id="btn-stats-reset" class="jelly-btn jelly-red btn-full">🗑️ 重置当前模式统计</button>
         </div>
-      </dialog>
+      </div>
+    </dialog>
 
-      <!-- 9. Settings Dialog (Full 14-Item Controls) -->
-      <dialog id="dlg-settings" class="modal-dialog" closedby="any" aria-labelledby="dlg-settings-title">
-        <div class="modal-card modal-wide">
-          <div class="modal-head">
-            <h1 id="dlg-settings-title" class="modal-title">游戏设置</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-settings" aria-label="关闭">✕</button>
-          </div>
-
-          <div class="settings-scroll">
-            <div class="setting-group-title">核心规则</div>
+    <!-- 8. Settings Modal (Green-Framed + #29641D / #E37D00 Toggle Switches) -->
+    <dialog id="dlg-settings" class="modal-dialog modal-l1" closedby="any" aria-labelledby="dlg-settings-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h1 id="dlg-settings-title" class="modal-title">游戏设置</h1>
+          <button type="button" class="modal-close-btn" data-close-dialog="dlg-settings" aria-label="关闭">✕</button>
+        </div>
+        <div class="settings-scroll">
+          <div class="modal-inner-panel">
+            <div class="setting-group-title">规则与计分</div>
             <label class="setting-row">
-              <span>3 张发牌模式 (Draw 3)</span>
-              <input type="checkbox" id="set-draw3" class="toggle-switch">
+              <span>抽 3 张模式 (Draw 3)</span>
+              <input type="checkbox" id="set-draw3" class="club-switch">
+            </label>
+            <label class="setting-row">
+              <span>抽 1 显示最近 3 张废牌</span>
+              <input type="checkbox" id="set-d1-show3" class="club-switch">
             </label>
             <div class="setting-row setting-col">
-              <span>计分模式 (Score Mode)</span>
+              <span>计分模式 (Standard / Vegas / 累计)</span>
               <div class="seg-tabs seg-sm" id="set-scoremode-tabs">
-                <button type="button" class="seg-tab" data-scoremode="standard">标准</button>
+                <button type="button" class="seg-tab" data-scoremode="standard">标准计分</button>
                 <button type="button" class="seg-tab" data-scoremode="vegas">维加斯</button>
                 <button type="button" class="seg-tab" data-scoremode="vegas_cumulative">维加斯累计</button>
               </div>
               <div id="set-vegas-cum-bar" class="vegas-cum-bar" hidden>
-                <span>当前累计余额：<strong id="set-vegas-cum-val">$0</strong></span>
-                <button type="button" id="btn-reset-vegas-cum" class="btn-chip-danger">重置累计分</button>
+                <span>当前累计：<strong id="set-vegas-cum-val">$0</strong></span>
+                <button type="button" id="btn-reset-vegas-cum" class="jelly-btn jelly-red btn-xs">重置累计分</button>
               </div>
             </div>
+          </div>
 
-            <div class="setting-group-title">护眼与手感体验</div>
+          <div class="modal-inner-panel">
+            <div class="setting-group-title">护眼、布局与手感</div>
             <label class="setting-row">
-              <span>大字高可读牌面 (Big-Font)</span>
-              <input type="checkbox" id="set-bigfont" class="toggle-switch">
+              <span>大字护眼牌面 (XLarge 18张防遮挡)</span>
+              <input type="checkbox" id="set-xlarge" class="club-switch">
             </label>
             <label class="setting-row">
-              <span>左手模式 (顶行左右镜像)</span>
-              <input type="checkbox" id="set-lefthand" class="toggle-switch">
+              <span>左手模式 (顶行左右镜像 · 文字不翻转)</span>
+              <input type="checkbox" id="set-lefthand" class="club-switch">
             </label>
             <label class="setting-row">
-              <span>防手抖智能单击飞牌 (≤3px/350ms)</span>
-              <input type="checkbox" id="set-quickplay" class="toggle-switch">
-            </label>
-            <label class="setting-row">
-              <span>翻完暗牌全自动收牌 (关=手动胶囊)</span>
-              <input type="checkbox" id="set-autocollect" class="toggle-switch">
-            </label>
-            <label class="setting-row">
-              <span>长列 0.85 自动动态收缩与回弹</span>
-              <input type="checkbox" id="set-autoshrink" class="toggle-switch">
-            </label>
-            <label class="setting-row">
-              <span>无操作自动提示 (Auto Hints)</span>
-              <input type="checkbox" id="set-autohints" class="toggle-switch">
-            </label>
-            <label class="setting-row">
-              <span>牌桌显示紫金万能卡快捷按钮</span>
-              <input type="checkbox" id="set-jokerbtn" class="toggle-switch">
+              <span>自动收牌 / 极速连收 (Quickplay)</span>
+              <input type="checkbox" id="set-quickplay" class="club-switch">
             </label>
             <label class="setting-row">
               <span>显示顶栏计时器</span>
-              <input type="checkbox" id="set-showtimer" class="toggle-switch">
-            </label>
-
-            <div class="setting-group-title">多感官反馈 (零 BGM 架构)</div>
-            <label class="setting-row">
-              <span>局内音效 (27轨多轨混音 · 0 BGM)</span>
-              <input type="checkbox" id="set-sound" class="toggle-switch">
+              <input type="checkbox" id="set-showtimer" class="club-switch">
             </label>
             <label class="setting-row">
-              <span>触觉震动 (80ms 防麻手节流)</span>
-              <input type="checkbox" id="set-haptics" class="toggle-switch">
+              <span>通关弹跳瀑布动画</span>
+              <input type="checkbox" id="set-victoryanim" class="club-switch">
             </label>
-            <div class="haptic-telemetry" id="set-haptic-telemetry">
-              触觉节流器：80ms 最小间隔 · 已触发 0 次 / 节流拦截 0 次
-            </div>
+          </div>
 
-            <div class="setting-group-title">商业化门控与开发者诊断</div>
-            <button type="button" id="btn-open-monetization-from-settings" class="btn-secondary-outline btn-full">
-              🛡️ 打开商业化门控状态模拟器 (双锁/60s冷却/去广告)
-            </button>
+          <div class="modal-inner-panel">
+            <div class="setting-group-title">多感官反馈 (零屏震 · 零BGM · 8阶和声)</div>
+            <label class="setting-row">
+              <span>局内音效 (8阶和声 + 5切片微变调)</span>
+              <input type="checkbox" id="set-sound" class="club-switch">
+            </label>
+            <label class="setting-row">
+              <span>9 级触觉马达反馈 (含瀑布撞地脉冲)</span>
+              <input type="checkbox" id="set-haptics" class="club-switch">
+            </label>
+            <div id="set-haptic-telemetry" class="telemetry-pill">9级触觉引擎：待机 · 已触发 0 次</div>
+          </div>
+
+          <div class="modal-row-2">
+            <button type="button" id="btn-set-themes" class="jelly-btn jelly-darkgreen btn-sm">🎨 主题/牌背</button>
+            <button type="button" id="btn-set-stats" class="jelly-btn jelly-blue btn-sm">📊 17项统计</button>
+          </div>
+          <button type="button" id="btn-set-iaa" class="jelly-btn jelly-darkgreen btn-full">🛡️ 打开 100% IAA 状态与反强杀模拟器</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 9. 100% IAA Pure Ad State & 7-Dimension Anti-Force-Kill Simulator Modal -->
+    <dialog id="dlg-iaa" class="modal-dialog modal-l1" closedby="any" aria-labelledby="dlg-iaa-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h1 id="dlg-iaa-title" class="modal-title">100% IAA 广告状态与反强杀</h1>
+          <button type="button" class="modal-close-btn" data-close-dialog="dlg-iaa" aria-label="关闭">✕</button>
+        </div>
+        <div class="settings-scroll">
+          <div class="modal-inner-panel">
+            <div class="setting-group-title">延迟预取与双档 Banner (0px / 70px / 140px)</div>
+            <div class="iaa-grid">
+              <div class="iaa-stat">
+                <span>Banner 10s 预取</span>
+                <strong id="iaa-banner-prefetch">等待中</strong>
+              </div>
+              <div class="iaa-stat">
+                <span>插屏 120s 预取</span>
+                <strong id="iaa-inter-prefetch">等待中</strong>
+              </div>
+              <div class="iaa-stat">
+                <span>当前 Banner 档位</span>
+                <strong id="iaa-banner-tier">0 px</strong>
+              </div>
+              <div class="iaa-stat">
+                <span>变现模式声明</span>
+                <strong>100% IAA (零内购)</strong>
+              </div>
+            </div>
+            <div class="seg-tabs seg-sm" id="iaa-banner-override-tabs">
+              <button type="button" class="seg-tab" data-banner-mode="auto">自动</button>
+              <button type="button" class="seg-tab" data-banner-mode="small">小 70px</button>
+              <button type="button" class="seg-tab" data-banner-mode="large">大 140px</button>
+              <button type="button" class="seg-tab" data-banner-mode="none">隐藏 0px</button>
+            </div>
+          </div>
+
+          <div class="modal-inner-panel">
+            <div class="setting-group-title">插屏冷却 4 元组状态机</div>
+            <div id="iaa-tuple-summary" class="telemetry-pill">新手免期 2局 · 过渡 5局(90s) · 稳态 60s</div>
+            <div id="iaa-phase-status" class="panel-note-sm">当前阶段：新手免广告期 · 剩余冷却 0s</div>
+            <div class="modal-row-2">
+              <button type="button" id="btn-iaa-ff10" class="jelly-btn jelly-darkgreen btn-xs">⏩ 快进 +15s (就绪Banner)</button>
+              <button type="button" id="btn-iaa-ff120" class="jelly-btn jelly-blue btn-xs">⏩ 快进 +120s (就绪插屏)</button>
+            </div>
+            <div class="modal-row-2">
+              <button type="button" id="btn-iaa-test-inter" class="jelly-btn jelly-darkgreen btn-xs">📺 校验局间插屏门控</button>
+              <button type="button" id="btn-iaa-test-rv" class="jelly-btn jelly-gold btn-xs">🎬 试播激励视频</button>
+            </div>
+          </div>
+
+          <div class="modal-inner-panel">
+            <div class="setting-group-title">7 维行为与反强杀持久化计数器</div>
+            <div id="iaa-7d-grid" class="iaa-7d-grid"></div>
+            <div class="modal-row-2">
+              <button type="button" id="btn-iaa-sim-kill-win" class="jelly-btn jelly-red btn-xs">⚡ 模拟赢后强杀重载</button>
+              <button type="button" id="btn-iaa-sim-kill-ad" class="jelly-btn jelly-red btn-xs">⚡ 模拟广告期强杀重载</button>
+            </div>
+          </div>
+
+          <div class="modal-inner-panel">
+            <div class="setting-group-title">实时门控决策日志</div>
+            <ul id="iaa-log-list" class="iaa-log-list"></ul>
           </div>
         </div>
-      </dialog>
+      </div>
+    </dialog>
 
-      <!-- 10. Observable Monetization Gate Simulator Dialog -->
-      <dialog id="dlg-monetization" class="modal-dialog" closedby="any" aria-labelledby="dlg-mon-title">
-        <div class="modal-card modal-wide">
-          <div class="modal-head">
-            <h1 id="dlg-mon-title" class="modal-title">商业化门控状态模拟器</h1>
-            <button type="button" class="modal-close-btn" data-close-dialog="dlg-monetization" aria-label="关闭">✕</button>
-          </div>
-          <div class="mon-scroll">
-            <div class="mon-status-grid">
-              <div class="mon-card">
-                <span class="mon-lbl">新手双锁 (插屏/开屏)</span>
-                <strong id="mon-dual-lock" class="mon-val">🔒 保护中</strong>
-                <small id="mon-dual-detail">需 ≥3胜 AND ≥600s</small>
-              </div>
-              <div class="mon-card">
-                <span class="mon-lbl">底部 50dp Banner</span>
-                <strong id="mon-banner-lock" class="mon-val">隐藏</strong>
-                <small id="mon-banner-detail">需 ≥1胜 AND ≥300s</small>
-              </div>
-              <div class="mon-card">
-                <span class="mon-lbl">60s 共享冷却锁</span>
-                <strong id="mon-cooldown-val" class="mon-val tabular-num">0s</strong>
-                <small>单调时钟 · 三全屏共享</small>
-              </div>
-              <div class="mon-card">
-                <span class="mon-lbl">去广告权益 ($6.99)</span>
-                <strong id="mon-removeads-val" class="mon-val">未购买</strong>
-                <small id="mon-iap-note">激励视频始终完整保留</small>
-              </div>
-            </div>
-
-            <div class="mon-actions-section">
-              <div class="setting-group-title">权益与门禁交互测试</div>
-              <div class="mon-btn-grid">
-                <button type="button" id="btn-mon-toggle-noads" class="btn-primary-cta">💎 切换永久去广告 ($6.99)</button>
-                <button type="button" id="btn-mon-add-progress" class="btn-secondary-outline">⏩ 模拟 +3胜 &amp; +10分钟</button>
-                <button type="button" id="btn-mon-try-inter" class="btn-secondary-outline">📺 触发胜利双门禁 (Gate1→2)</button>
-                <button type="button" id="btn-mon-try-reward" class="btn-secondary-outline">🎬 试播激励视频 (重置60s)</button>
-                <button type="button" id="btn-mon-coin-iap" class="btn-secondary-outline">🪙 购金币包 (验证不免广告)</button>
-                <button type="button" id="btn-mon-bg60" class="btn-secondary-outline">🌙 边界1: 切后台 65s</button>
-                <button type="button" id="btn-mon-cold" class="btn-secondary-outline">❄️ 边界2: 冷启动冷却归0</button>
-                <button type="button" id="btn-mon-midnight" class="btn-secondary-outline">🕛 边界3: 跨午夜 00:00</button>
-              </div>
-            </div>
-
-            <div class="setting-group-title">主动激励视频入口状态 (去广告后仍全部保留)</div>
-            <ul id="mon-rewarded-list" class="mon-rewarded-list"></ul>
-
-            <div class="setting-group-title">门控决策日志</div>
-            <ul id="mon-log-list" class="mon-log-list"></ul>
-          </div>
+    <!-- 10. Level-2 Confirmation Dialog (Scrim #000000C8 = 78.4%) -->
+    <dialog id="dlg-confirm" class="modal-dialog modal-l2" aria-labelledby="dlg-confirm-title">
+      <div class="modal-card modal-compact">
+        <div class="modal-head">
+          <h1 id="dlg-confirm-title" class="modal-title">确认操作</h1>
         </div>
-      </dialog>
-
-      <!-- 11. Reusable Confirmation Dialog (Destructive Actions: Stats Reset / Vegas Cum Reset) -->
-      <dialog id="dlg-confirm" class="modal-dialog" aria-labelledby="dlg-confirm-title">
-        <div class="modal-card modal-compact">
-          <h1 id="dlg-confirm-title" class="modal-title">请确认操作</h1>
-          <p id="dlg-confirm-msg" class="modal-desc">此操作将永久清除所选记录，无法撤销。</p>
+        <div class="modal-inner-panel">
+          <p id="dlg-confirm-msg" class="panel-note">此操作不可撤回，确定继续吗？</p>
           <form method="dialog" class="modal-row-2">
-            <button type="submit" value="cancel" class="btn-secondary-outline" autofocus>取消</button>
-            <button type="submit" value="confirm" class="btn-danger-solid">确认重置</button>
+            <button type="submit" value="cancel" class="jelly-btn jelly-blue" autofocus>取消</button>
+            <button type="submit" value="confirm" class="jelly-btn jelly-red">确认</button>
           </form>
         </div>
-      </dialog>
+      </div>
+    </dialog>
 
-      <!-- 12. Simulated Rewarded Video / Interstitial Player Dialog -->
-      <dialog id="dlg-ad" class="modal-dialog" aria-labelledby="dlg-ad-title">
-        <div class="modal-card modal-ad-card">
-          <div class="ad-top-strip">
-            <span id="ad-type-badge" class="ad-pill">激励视频模拟</span>
-            <span id="ad-countdown" class="ad-timer tabular-num">2s</span>
-          </div>
-          <h1 id="dlg-ad-title" class="modal-title">赞助内容播放中</h1>
-          <p id="ad-desc" class="modal-desc">完整观看结束后将自动发放奖励，并同步刷新 60 秒免插屏保护冷却。</p>
-          <div class="ad-progress-track">
-            <div id="ad-progress-fill" class="ad-progress-fill" style="width: 0%;"></div>
-          </div>
+    <!-- 11. Simulated Rewarded Video Player Dialog -->
+    <dialog id="dlg-rv" class="modal-dialog modal-l1" aria-labelledby="dlg-rv-title">
+      <div class="modal-card modal-compact">
+        <div class="modal-head">
+          <h1 id="dlg-rv-title" class="modal-title">激励视频播放中</h1>
+          <span id="rv-countdown" class="pill-light tabular-num">1.8s</span>
+        </div>
+        <div class="modal-inner-panel">
+          <p id="rv-desc" class="panel-note">完整观看后自动发奖（广告播放期已写入反强杀标记）。</p>
+          <div class="xp-track"><div id="rv-progress-fill" class="xp-fill" style="width: 0%;"></div></div>
           <div class="modal-row-2">
-            <button type="button" id="btn-ad-skip-early" class="btn-secondary-outline">提前退出 (不发奖)</button>
-            <button type="button" id="btn-ad-claim" class="btn-primary-cta" disabled>领取奖励</button>
+            <button type="button" id="btn-rv-abort" class="jelly-btn jelly-red btn-sm">中途退出</button>
+            <button type="button" id="btn-rv-claim" class="jelly-btn jelly-gold btn-sm" disabled>领取奖励</button>
           </div>
         </div>
-      </dialog>
-
-    </div>
+      </div>
+    </dialog>
   </div>
 
-  <!-- Classic script loading ensures 100% compatibility on both file:// and http:// -->
+  <!-- Classic script loading guarantees 100% file:// & http:// compatibility -->
   <script defer src="js/config.js"></script>
   <script defer src="js/deals.js"></script>
   <script defer src="js/audio.js"></script>
