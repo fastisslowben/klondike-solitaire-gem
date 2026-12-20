@@ -1,0 +1,242 @@
+{
+  "backgrounds": [
+    {
+      "file": "assets/bg/bg_classic_green.webp",
+      "width": 750,
+      "height": 1624,
+      "bytes": 29206,
+      "top_luminance_L": 0.0224,
+      "center_luminance_L": 0.0783,
+      "card_contrast_ratio": 6.99,
+      "hud_white_contrast_ratio": 14.51
+    },
+    {
+      "file": "assets/bg/bg_midnight_indigo.webp",
+      "width": 750,
+      "height": 1624,
+      "bytes": 20320,
+      "top_luminance_L": 0.0114,
+      "center_luminance_L": 0.0221,
+      "card_contrast_ratio": 12.44,
+      "hud_white_contrast_ratio": 17.09
+    },
+    {
+      "file": "assets/bg/bg_royal_plum.webp",
+      "width": 750,
+      "height": 1624,
+      "bytes": 23354,
+      "top_luminance_L": 0.0179,
+      "center_luminance_L": 0.0129,
+      "card_contrast_ratio": 14.26,
+      "hud_white_contrast_ratio": 15.46
+    },
+    {
+      "file": "assets/bg/bg_sakura_zen.webp",
+      "width": 750,
+      "height": 1624,
+      "bytes": 15544,
+      "top_luminance_L": 0.0125,
+      "center_luminance_L": 0.0384,
+      "card_contrast_ratio": 10.15,
+      "hud_white_contrast_ratio": 16.79
+    }
+  ],
+  "victory_blur": {
+    "file": "assets/bg/victory_blur.webp",
+    "width": 375,
+    "height": 812,
+    "bytes": 1212,
+    "quality": 60
+  },
+  "card_backs": [
+    {
+      "file": "assets/backs/back_crimson_classic.webp",
+      "width": 240,
+      "height": 360,
+      "aspect": "2:3",
+      "bytes": 33192
+    },
+    {
+      "file": "assets/backs/back_cute_corgi.webp",
+      "width": 240,
+      "height": 360,
+      "aspect": "2:3",
+      "bytes": 18310
+    },
+    {
+      "file": "assets/backs/back_botanical_fern.webp",
+      "width": 240,
+      "height": 360,
+      "aspect": "2:3",
+      "bytes": 26388
+    },
+    {
+      "file": "assets/backs/back_starry_royal.webp",
+      "width": 240,
+      "height": 360,
+      "aspect": "2:3",
+      "bytes": 24916
+    }
+  ],
+  "court_cards": [
+    {
+      "file": "assets/court/court_red_j.webp",
+      "width": 200,
+      "height": 260,
+      "bytes": 18242
+    },
+    {
+      "file": "assets/court/court_red_q.webp",
+      "width": 200,
+      "height": 260,
+      "bytes": 16844
+    },
+    {
+      "file": "assets/court/court_red_k.webp",
+      "width": 200,
+      "height": 260,
+      "bytes": 19220
+    },
+    {
+      "file": "assets/court/court_black_j.webp",
+      "width": 200,
+      "height": 260,
+      "bytes": 16044
+    },
+    {
+      "file": "assets/court/court_black_q.webp",
+      "width": 200,
+      "height": 260,
+      "bytes": 16888
+    },
+    {
+      "file": "assets/court/court_black_k.webp",
+      "width": 200,
+      "height": 260,
+      "bytes": 17142
+    }
+  ],
+  "joker": {
+    "file": "assets/joker/joker_wild.webp",
+    "width": 240,
+    "height": 360,
+    "aspect": "2:3",
+    "bytes": 30532
+  },
+  "trophies": [
+    {
+      "file": "assets/trophies/trophy_tier1_starter.png",
+      "width": 256,
+      "height": 256,
+      "bytes": 62125
+    },
+    {
+      "file": "assets/trophies/trophy_tier2_bronze.png",
+      "width": 256,
+      "height": 256,
+      "bytes": 61469
+    },
+    {
+      "file": "assets/trophies/trophy_tier3_silver.png",
+      "width": 256,
+      "height": 256,
+      "bytes": 59586
+    },
+    {
+      "file": "assets/trophies/trophy_tier4_gold.png",
+      "width": 256,
+      "height": 256,
+      "bytes": 59871
+    }
+  ],
+  "gifts": [
+    {
+      "tier": 1,
+      "color": "Emerald",
+      "lid_file": "assets/gifts/gift_1_lid.png",
+      "lid_bytes": 46734,
+      "base_file": "assets/gifts/gift_1_base.png",
+      "base_bytes": 78001
+    },
+    {
+      "tier": 2,
+      "color": "Sapphire",
+      "lid_file": "assets/gifts/gift_2_lid.png",
+      "lid_bytes": 46646,
+      "base_file": "assets/gifts/gift_2_base.png",
+      "base_bytes": 77110
+    },
+    {
+      "tier": 3,
+      "color": "Amber",
+      "lid_file": "assets/gifts/gift_3_lid.png",
+      "lid_bytes": 46099,
+      "base_file": "assets/gifts/gift_3_base.png",
+      "base_bytes": 76727
+    },
+    {
+      "tier": 4,
+      "color": "Ruby",
+      "lid_file": "assets/gifts/gift_4_lid.png",
+      "lid_bytes": 46458,
+      "base_file": "assets/gifts/gift_4_base.png",
+      "base_bytes": 74354
+    },
+    {
+      "tier": 5,
+      "color": "Amethyst",
+      "lid_file": "assets/gifts/gift_5_lid.png",
+      "lid_bytes": 46515,
+      "base_file": "assets/gifts/gift_5_base.png",
+      "base_bytes": 76940
+    },
+    {
+      "tier": 6,
+      "color": "Rose",
+      "lid_file": "assets/gifts/gift_6_lid.png",
+      "lid_bytes": 46846,
+      "base_file": "assets/gifts/gift_6_base.png",
+      "base_bytes": 77947
+    },
+    {
+      "tier": 7,
+      "color": "DiamondCyan",
+      "lid_file": "assets/gifts/gift_7_lid.png",
+      "lid_bytes": 46700,
+      "base_file": "assets/gifts/gift_7_base.png",
+      "base_bytes": 77472
+    }
+  ],
+  "puzzles": [
+    {
+      "act": 1,
+      "grid": "3x3",
+      "hd_file": "assets/puzzles/puzzle_act1.webp",
+      "hd_size": "768x768",
+      "hd_bytes": 211788,
+      "mosaic_file": "assets/puzzles/puzzle_act1_mosaic.webp",
+      "mosaic_size": "13x13",
+      "mosaic_bytes": 566
+    },
+    {
+      "act": 2,
+      "grid": "6x6",
+      "hd_file": "assets/puzzles/puzzle_act2.webp",
+      "hd_size": "768x768",
+      "hd_bytes": 180138,
+      "mosaic_file": "assets/puzzles/puzzle_act2_mosaic.webp",
+      "mosaic_size": "13x13",
+      "mosaic_bytes": 598
+    },
+    {
+      "act": 3,
+      "grid": "8x8",
+      "hd_file": "assets/puzzles/puzzle_act3.webp",
+      "hd_size": "768x768",
+      "hd_bytes": 113002,
+      "mosaic_file": "assets/puzzles/puzzle_act3_mosaic.webp",
+      "mosaic_size": "13x13",
+      "mosaic_bytes": 578
+    }
+  ]
+}
